@@ -3,27 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#16121f">
-<title>aviations-anonymous · TV</title>
+<meta name="theme-color" content="#0b1320">
+<title>Aviations Anonymous · TV</title>
 <link rel="stylesheet" href="/style.css">
 </head>
-<!-- Delete this page (and tv.js, and '/tv' in server.js) for a phone-only game. -->
 <body class="tv">
-<main class="tv-layout">
+<!-- Lobby: join QR code and the two teams -->
+<main id="lobby" class="tv-layout">
   <section class="tv-join">
     <img id="qr" class="qr" alt="QR code to join">
     <p class="muted">Scan to join, or open</p>
     <p id="join-url" class="join-url"></p>
   </section>
   <section class="tv-game">
-    <p class="muted">Round <span id="round">1</span></p>
-    <h1 id="status" class="status">Waiting for a buzz…</h1>
-    <ul id="players" class="players"></ul>
-    <button id="next" class="btn" type="button">Next round</button>
-    <p class="muted hint">TV remote: OK for the next round. Back twice to leave.</p>
+    <h1 class="title">Aviations Anonymous</h1>
+    <div class="teams">
+      <div class="team pilot">
+        <h2>Pilots</h2>
+        <ul id="list-pilot" class="players"></ul>
+      </div>
+      <div class="team controller">
+        <h2>Controllers</h2>
+        <ul id="list-controller" class="players"></ul>
+      </div>
+    </div>
+    <p id="undecided" class="muted"></p>
+    <p id="problem" class="problem"></p>
+    <button id="start" class="btn" type="button">Start</button>
+    <p class="muted hint">At least half the players must be controllers. TV remote: OK to start, Back twice to leave.</p>
   </section>
-  <p id="offline" class="offline" hidden>Reconnecting…</p>
 </main>
+
+<!-- Session: the overhead airport map arrives in phase 2 -->
+<main id="playing" class="tv-session" hidden>
+  <p id="clock" class="clock">0:00</p>
+  <h1 class="title">Planes inbound…</h1>
+  <p class="muted">The airport map arrives soon.</p>
+  <button id="end" class="btn" type="button">End session</button>
+</main>
+
+<p id="offline" class="offline" hidden>Reconnecting…</p>
 <script src="/common.js"></script>
 <script src="/tv-remote.js"></script>
 <script src="/tv.js"></script>

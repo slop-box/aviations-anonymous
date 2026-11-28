@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<meta name="theme-color" content="#16121f">
-<title>aviations-anonymous</title>
+<meta name="theme-color" content="#0b1320">
+<title>Aviations Anonymous</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="phone">
@@ -13,7 +13,8 @@
 
   <!-- Join -->
   <section id="join" hidden>
-    <h1>aviations-anonymous</h1>
+    <h1 class="title">Aviations<br>Anonymous</h1>
+    <p class="muted">Land the planes. Try not to crash too many.</p>
     <form id="join-form">
       <label for="name">Your name</label>
       <input id="name" maxlength="20" autocomplete="nickname" required>
@@ -22,11 +23,35 @@
     </form>
   </section>
 
-  <!-- Play -->
-  <section id="play" hidden>
-    <p class="muted">Round <span id="round"></span> · <span id="me"></span></p>
-    <button id="buzz" class="buzz" type="button">Buzz!</button>
-    <p id="result" class="result"></p>
+  <!-- Pick a team (lobby, or joining mid-session) -->
+  <section id="lobby" hidden>
+    <p class="muted"><span id="me"></span> · <span id="lobby-note">pick your team</span></p>
+    <button id="pick-pilot" class="team-card pilot" type="button">
+      <span class="team-name">Pilot</span>
+      <span class="team-desc">Fly the plane from your cockpit. You can't see the map, so get your runway and gate from a controller.</span>
+      <span class="team-count" id="count-pilot"></span>
+    </button>
+    <button id="pick-controller" class="team-card controller" type="button">
+      <span class="team-name">Controller</span>
+      <span class="team-desc">Watch the airport on the TV and your phone, and talk the pilots down to the right runway and gate.</span>
+      <span class="team-count" id="count-controller"></span>
+    </button>
+    <p id="problem" class="problem"></p>
+    <button id="start" class="btn" type="button">Start</button>
+    <p id="lobby-error" class="error"></p>
+  </section>
+
+  <!-- In a session -->
+  <section id="playing" hidden>
+    <p class="muted"><span id="play-me"></span> · <span id="clock">0:00</span></p>
+    <div id="role-pilot" class="role pilot" hidden>
+      <h2>Cockpit</h2>
+      <p>Waiting for a plane. When you get one, call out its flight number to the controllers.</p>
+    </div>
+    <div id="role-controller" class="role controller" hidden>
+      <h2>Tower</h2>
+      <p>Listen for pilots calling their flight numbers, then find the plane and guide it in.</p>
+    </div>
   </section>
 </main>
 <script src="/common.js"></script>

@@ -1,8 +1,9 @@
 'use strict';
-// aviations-anonymous: a Slop Box game. Plain Node, no dependencies.
+// Aviations Anonymous: a Slop Box game. Plain Node, no dependencies.
 //
-// The template's demo game is a buzzer: phones join with a name and race to buzz, and the TV shows the
-// join QR code, the players and who buzzed first. Replace the game part; keep the plumbing.
+// Co-op chaos at an airport: pilots fly planes from their phones, controllers guide them using the
+// TV's overhead map and their own phones. Players pick a team in the lobby; at least half of them
+// (rounded down) must be controllers.
 //
 // Slop Box contract (GAME_CONTRACT.md in slop-box/slopboxhub):
 //   listens on $PORT · phones at / · TV at /tv (optional) · GET /healthz · URLs from location.origin
@@ -20,25 +21,63 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// ---------- game state (replace with your game) ----------
+// ---------- game state ----------
 
 // Each phone keeps a secret key in localStorage. Other players only ever see a short public id
 // derived from it, so nobody can act as someone else.
 const publicId = (key) => crypto.createHash('sha256').update(key).digest('hex').slice(0, 10);
 
+const MIN_PLAYERS = 4;
+const TEAMS = ['pilot', 'controller'];
+const TICK_MS = 50; // the simulation runs 20 times a second while a session is on
+
 const state = {
-  players: new Map(), // public id -> { name, streams: number of open /events connections }
-  buzzedBy: null,     // public id of the first buzz this round
-  round: 1,
+  phase: 'lobby',     // 'lobby' or 'playing'
+  players: new Map(), // public id -> { name, team: 'pilot' | 'controller' | null, streams }
+  startedAt: null,    // Date.now() when the session started
+  elapsed: 0,         // whole seconds since the session started, shown on the TV
 };
+
+// Players who count for the lobby rules: connected ones. A phone that drops out stays in the list
+// (it reconnects on its own) but doesn't hold up the start.
+function activePlayers() {
+  return [...state.players.values()].filter((p) => p.streams > 0);
+}
+
+// Why the session can't start yet, or null when it can. Shown on the TV and on phones.
+function startProblem() {
+  const active = activePlayers();
+  const undecided = active.filter((p) => !p.team);
+  if (undecided.length) {
+    return undecided.length === 1 ? `Waiting for ${undecided[0].name} to pick a team` : `Waiting for ${undecided.length} players to pick a team`;
+  }
+  const n = active.length;
+  if (n < MIN_PLAYERS) return `Need ${MIN_PLAYERS - n} more player${MIN_PLAYERS - n === 1 ? '' : 's'}`;
+  const controllers = active.filter((p) => p.team === 'controller').length;
+  const needed = Math.floor(n / 2);
+  if (controllers < needed) {
+    const short = needed - controllers;
+    return `Need ${short} more controller${short === 1 ? '' : 's'}: at least half the players must be controllers`;
+  }
+  if (controllers === n) return 'Need at least one pilot';
+  return null;
+}
 
 function view() {
   return {
-    players: [...state.players].map(([id, p]) => ({ id, name: p.name, connected: p.streams > 0 })),
-    buzzedBy: state.buzzedBy,
-    round: state.round,
+    phase: state.phase,
+    players: [...state.players].map(([id, p]) => ({ id, name: p.name, team: p.team, connected: p.streams > 0 })),
+    problem: state.phase === 'lobby' ? startProblem() : null,
+    elapsed: state.elapsed,
     publicUrl: PUBLIC_URL || null,
   };
+}
+
+function playerFor(key) {
+  if (!key) throw new Error('Missing player key');
+  const p = state.players.get(publicId(key));
+  if (!p) throw new Error('Join first');
+  return p;
 }
 
 function handleAction(a) {
@@ -49,27 +88,51 @@ function handleAction(a) {
       const name = String(a.name || '').trim().slice(0, 20);
       if (!name) throw new Error('Pick a name');
       const id = publicId(key);
+      const existing = state.players.get(id);
+      if (existing) { existing.name = name; return { id }; } // rejoining keeps the team
       // The phone usually opened its live-update stream before joining, so count it now.
       let open = 0;
       for (const s of streams) if (s.playerId === id) open++;
-      state.players.set(id, { name, streams: open });
+      state.players.set(id, { name, team: null, streams: open });
       return { id };
     }
-    case 'buzz': {
-      if (!key) throw new Error('Missing player key');
-      const id = publicId(key);
-      if (!state.players.has(id)) throw new Error('Join first');
-      if (!state.buzzedBy) state.buzzedBy = id;
+    case 'team': {
+      const p = playerFor(key);
+      if (!TEAMS.includes(a.team)) throw new Error('Pick pilot or controller');
+      // Mid-session, players who already have a team keep it; latecomers can pick either.
+      if (state.phase !== 'lobby' && p.team) throw new Error('Teams are locked until the session ends');
+      p.team = a.team;
       return {};
     }
-    case 'next': // sent by the TV. A real game might check who's allowed to do this.
-      state.buzzedBy = null;
-      state.round++;
+    case 'start': { // from the TV or any phone in the lobby
+      if (state.phase !== 'lobby') return {};
+      const problem = startProblem();
+      if (problem) throw new Error(problem);
+      state.phase = 'playing';
+      state.startedAt = Date.now();
+      state.elapsed = 0;
+      return {};
+    }
+    case 'end': // from the TV: back to the lobby, teams kept
+      state.phase = 'lobby';
+      state.startedAt = null;
+      state.elapsed = 0;
       return {};
     default:
       throw new Error('Unknown action');
   }
 }
+
+// The simulation loop. Phase 1 only keeps the session clock; planes arrive in phase 2.
+function tick() {
+  if (state.phase !== 'playing') return;
+  const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
+  if (elapsed !== state.elapsed) {
+    state.elapsed = elapsed;
+    broadcast();
+  }
+}
+setInterval(tick, TICK_MS);
 
 // ---------- live updates (server-sent events) ----------
 
@@ -175,7 +238,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`aviations-anonymous is running on :${PORT}`);
+  console.log(`Aviations Anonymous is running on :${PORT}`);
   console.log(`  Phones: http://localhost:${PORT}/   TV: http://localhost:${PORT}/tv`);
 });
 

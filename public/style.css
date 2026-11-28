@@ -1,13 +1,16 @@
 /* Written for older TV browsers too (LG webOS 6 is roughly Chrome 79): no flex `gap`, no :has(). */
 
 :root {
-  --bg: #16121f;
-  --card: #241d33;
-  --text: #f5f0ff;
-  --muted: #b3a8cc;
-  --accent: #ffd23f;
-  --accent-ink: #231a00;
-  --accent-2: #ff6fb5;
+  --bg: #0b1320;
+  --card: #16233a;
+  --line: #24385a;
+  --text: #eef4ff;
+  --muted: #9fb2cf;
+  --pilot: #ffb627;       /* cockpit amber */
+  --pilot-ink: #2a1a00;
+  --controller: #3ddc97;  /* radar green */
+  --controller-ink: #002414;
+  --warn: #ff5d5d;
   --focus: #7cf3ff;
 }
 
@@ -21,56 +24,84 @@ body {
 }
 [hidden] { display: none !important; }
 
+.title { font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; }
 .muted { color: var(--muted); }
-.error { color: #ff8a8a; min-height: 1.4em; }
+.error { color: var(--warn); min-height: 1.4em; }
+.problem { color: var(--pilot); font-weight: 700; min-height: 1.4em; }
+.problem.ready { color: var(--controller); }
 .offline {
   position: fixed; top: 0; left: 0; right: 0; margin: 0; padding: 0.4rem;
-  background: var(--accent-2); color: #1a0010; text-align: center; font-weight: 700;
+  background: var(--warn); color: #200; text-align: center; font-weight: 700;
 }
 
 .btn {
   display: block; width: 100%;
   padding: 0.8rem 1rem; border: 0; border-radius: 12px;
-  background: var(--accent); color: var(--accent-ink);
+  background: var(--controller); color: var(--controller-ink);
   font: inherit; font-weight: 800; cursor: pointer;
 }
+.btn:disabled { background: var(--card); color: var(--muted); cursor: default; }
 .btn:focus { outline: 4px solid var(--focus); outline-offset: 3px; }
 
 /* ---------- phone ---------- */
 
 .phone main { max-width: 28rem; margin: 0 auto; padding: 1.5rem 16px; }
-.phone h1 { color: var(--accent); font-size: 2.2rem; margin: 0 0 1rem; }
-.phone label { display: block; margin-bottom: 0.4rem; }
+.phone .title { color: var(--pilot); font-size: 2.4rem; line-height: 1; margin: 0 0 0.6rem; }
+.phone label { display: block; margin: 1.2rem 0 0.4rem; }
 .phone input {
   display: block; width: 100%; margin-bottom: 1rem;
-  padding: 0.8rem; border-radius: 12px; border: 2px solid var(--card);
+  padding: 0.8rem; border-radius: 12px; border: 2px solid var(--line);
   background: var(--card); color: var(--text); font: inherit; font-size: 1.2rem;
 }
-.buzz {
-  display: block; width: 100%; height: 55vh; margin: 1rem 0;
-  border: 0; border-radius: 24px;
-  background: var(--accent-2); color: #1a0010;
-  font: inherit; font-size: 3rem; font-weight: 900; cursor: pointer;
+
+.team-card {
+  display: block; width: 100%; margin: 0 0 1rem; padding: 1rem;
+  text-align: left; border-radius: 16px; border: 3px solid var(--line);
+  background: var(--card); color: var(--text); font: inherit; cursor: pointer;
 }
-.buzz:disabled { background: var(--card); color: var(--muted); }
-.result { font-size: 1.5rem; font-weight: 800; text-align: center; min-height: 2em; }
+.team-name { display: block; font-size: 1.6rem; font-weight: 900; text-transform: uppercase; }
+.team-desc { display: block; color: var(--muted); margin: 0.3rem 0; }
+.team-count { display: block; font-weight: 700; }
+.team-card.pilot .team-name { color: var(--pilot); }
+.team-card.controller .team-name { color: var(--controller); }
+.team-card.pilot.chosen { border-color: var(--pilot); background: #2a2210; }
+.team-card.controller.chosen { border-color: var(--controller); background: #0f2a20; }
+
+.role { margin-top: 1rem; padding: 1.2rem; border-radius: 16px; border: 3px solid var(--line); background: var(--card); }
+.role h2 { margin: 0 0 0.5rem; font-size: 2rem; text-transform: uppercase; }
+.role.pilot { border-color: var(--pilot); }
+.role.pilot h2 { color: var(--pilot); }
+.role.controller { border-color: var(--controller); }
+.role.controller h2 { color: var(--controller); }
 
 /* ---------- TV (sizes follow the screen width so it reads from the couch) ---------- */
 
 .tv { font-size: 2vw; overflow: hidden; }
 .tv-layout { display: flex; min-height: 100vh; align-items: center; padding: 4vw; }
-.tv-join { flex: 0 0 32%; text-align: center; margin-right: 5vw; }
-.qr { width: 100%; max-width: 26vw; background: #fff; border-radius: 1vw; padding: 1vw; }
-.join-url { font-size: 1.6em; font-weight: 800; color: var(--accent); word-break: break-all; margin: 0; }
+.tv-join { flex: 0 0 30%; text-align: center; margin-right: 5vw; }
+.qr { width: 100%; max-width: 24vw; background: #fff; border-radius: 1vw; padding: 1vw; }
+.join-url { font-size: 1.4em; font-weight: 800; color: var(--pilot); word-break: break-all; margin: 0; }
 .tv-game { flex: 1 1 auto; }
-.status { font-size: 3.5em; line-height: 1.1; margin: 0.2em 0 0.6em; }
-.status.winner { color: var(--accent-2); }
-.players { list-style: none; padding: 0; margin: 0 0 1.5em; }
+.tv .title { font-size: 1.9em; line-height: 1.1; margin: 0 0 0.6em; color: var(--text); white-space: nowrap; }
+
+.teams { display: flex; margin-bottom: 0.5em; }
+.team { flex: 1 1 50%; min-height: 7em; padding: 0.6em 0.8em; border-radius: 0.6em; background: var(--card); border-top: 0.3em solid var(--line); }
+.team + .team { margin-left: 1em; }
+.team h2 { margin: 0 0 0.4em; font-size: 1.3em; text-transform: uppercase; }
+.team.pilot { border-top-color: var(--pilot); }
+.team.pilot h2 { color: var(--pilot); }
+.team.controller { border-top-color: var(--controller); }
+.team.controller h2 { color: var(--controller); }
+
+.players { list-style: none; padding: 0; margin: 0; }
 .players li {
-  display: inline-block; margin: 0 0.4em 0.4em 0; padding: 0.2em 0.8em;
-  border-radius: 999px; background: var(--card); font-size: 1.2em;
+  display: inline-block; margin: 0 0.4em 0.4em 0; padding: 0.15em 0.7em;
+  border-radius: 999px; background: var(--bg); font-size: 1.1em;
 }
 .players li.away { opacity: 0.45; }
-.players li.buzzed { background: var(--accent-2); color: #1a0010; font-weight: 800; }
-.tv .btn { width: auto; display: inline-block; font-size: 1.2em; }
+.tv .problem { font-size: 1.3em; }
+.tv .btn { width: auto; display: inline-block; font-size: 1.2em; padding: 0.5em 1.5em; }
 .hint { font-size: 0.8em; }
+
+.tv-session { min-height: 100vh; padding: 4vw; text-align: center; }
+.clock { font-size: 4em; font-weight: 900; margin: 0; color: var(--controller); font-variant-numeric: tabular-nums; }

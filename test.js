@@ -1,6 +1,6 @@
 'use strict';
-// Plays a quick game against a real server: two phones join, both buzz, the first one wins, the TV
-// moves to the next round. Runs before every publish (the workflow's test-command). Run: npm test
+// Plays through the lobby against a real server: players join, pick teams, the controller rule
+// blocks bad splits, a session starts and ends. Runs before every publish (the workflow's test-command). Run: npm test
 
 const { spawn } = require('child_process');
 const http = require('http');
@@ -78,25 +78,62 @@ async function main() {
     assert.equal((await get('/qr.svg?u=javascript:alert(1)')).status, 400);
 
     const tv = watch();
-    const ann = { key: 'a'.repeat(32) }, bob = { key: 'b'.repeat(32) };
-    watchers.push(tv, watch('?key=' + ann.key), watch('?key=' + bob.key));
+    const names = ['Ann', 'Bob', 'Cat', 'Dan', 'Eve'];
+    const keys = names.map((n) => n[0].toLowerCase().repeat(32));
+    const phones = keys.map((k) => watch('?key=' + k));
+    watchers.push(tv, ...phones);
 
-    assert.equal((await act('join', { key: ann.key, name: '' })).ok, false, 'empty name is refused');
-    const a = await act('join', Object.assign({ name: 'Ann' }, ann));
-    const b = await act('join', Object.assign({ name: 'Bob' }, bob));
-    assert.ok(a.ok && b.ok && a.id !== b.id);
-    await until(() => tv.latest && tv.latest.players.length === 2 && tv.latest.players.every((p) => p.connected), 'both players connected');
-    assert.ok(!JSON.stringify(tv.latest).includes(ann.key), 'player keys are never broadcast');
+    assert.equal((await act('join', { key: keys[0], name: '' })).ok, false, 'empty name is refused');
+    const ids = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await act('join', { key: keys[i], name: names[i] });
+      assert.ok(r.ok, 'join ' + names[i]);
+      ids.push(r.id);
+    }
+    await until(() => tv.latest && tv.latest.players.length === 4 && tv.latest.players.every((p) => p.connected), 'four players connected');
+    assert.ok(!JSON.stringify(tv.latest).includes(keys[0]), 'player keys are never broadcast');
+    assert.match(tv.latest.problem, /Waiting for 4 players to pick a team/);
+    assert.equal((await act('start')).ok, false, 'cannot start before teams are picked');
 
-    await act('buzz', bob);
-    await act('buzz', ann);
-    await until(() => tv.latest.buzzedBy === b.id, 'Bob to win the buzz');
+    // 3 pilots and 1 controller: 4 players need at least 2 controllers.
+    for (let i = 0; i < 3; i++) await act('team', { key: keys[i], team: 'pilot' });
+    await act('team', { key: keys[3], team: 'controller' });
+    await until(() => /Need 1 more controller/.test(tv.latest.problem || ''), 'controller shortage');
+    assert.equal((await act('team', { key: keys[0], team: 'captain' })).ok, false, 'unknown team is refused');
 
-    await act('next');
-    await until(() => tv.latest.round === 2 && tv.latest.buzzedBy === null, 'round 2');
+    // All controllers: needs a pilot.
+    for (let i = 0; i < 4; i++) await act('team', { key: keys[i], team: 'controller' });
+    await until(() => tv.latest.problem === 'Need at least one pilot', 'pilot shortage');
 
-    watchers[2].close();
-    await until(() => !tv.latest.players.find((p) => p.id === b.id).connected, 'Bob shown as away after disconnecting');
+    // 2 pilots, 2 controllers: ready.
+    await act('team', { key: keys[0], team: 'pilot' });
+    await act('team', { key: keys[1], team: 'pilot' });
+    await until(() => tv.latest.problem === null, 'ready to start');
+
+    // A fifth player joining holds the start until they pick; 5 players still need only 2 controllers.
+    await act('join', { key: keys[4], name: names[4] });
+    await until(() => /Waiting for Eve/.test(tv.latest.problem || ''), 'Eve to pick');
+    await act('team', { key: keys[4], team: 'pilot' });
+    await until(() => tv.latest.problem === null, '3 pilots and 2 controllers ready');
+
+    // A dropped phone doesn't count toward the rules, and doesn't block the start.
+    phones[4].close();
+    await until(() => !tv.latest.players.find((p) => p.name === 'Eve').connected, 'Eve shown as away');
+
+    assert.ok((await act('start', { key: keys[0] })).ok, 'start');
+    await until(() => tv.latest.phase === 'playing', 'session to start');
+    assert.equal((await act('team', { key: keys[0], team: 'controller' })).ok, false, 'teams are locked mid-session');
+
+    // A latecomer can pick a team mid-session.
+    const late = 'f'.repeat(32);
+    watchers.push(watch('?key=' + late));
+    await act('join', { key: late, name: 'Fay' });
+    assert.ok((await act('team', { key: late, team: 'controller' })).ok, 'latecomer picks a team');
+
+    await until(() => tv.latest.elapsed >= 1, 'session clock to tick');
+    await act('end');
+    await until(() => tv.latest.phase === 'lobby', 'back to the lobby');
+    assert.equal(tv.latest.players.find((p) => p.name === 'Ann').team, 'pilot', 'teams are kept after a session');
 
     console.log('PASS');
   } catch (e) {
