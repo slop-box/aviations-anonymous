@@ -7,14 +7,17 @@
 //
 // Slop Box contract (GAME_CONTRACT.md in slop-box/slopboxhub):
 //   listens on $PORT · phones at / · TV at /tv (optional) · GET /healthz · URLs from location.origin
-// Live updates use server-sent events (GET /events) and actions use POST /action. Both are "background
-// requests", so the party gate never cuts them off mid-round.
+// Live updates go over a WebSocket at /ws (lib/ws.js, no dependencies): state changes, plane positions
+// 20 times a second, and joystick input from pilots. Other actions use POST /action.
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const QR = require('./qr');
+const ws = require('./lib/ws');
+const { AIRPORTS, airportView } = require('./lib/airports');
+const { createSim } = require('./lib/sim');
 
 const PORT = Number(process.env.PORT) || 3000;
 // Optional: force the join address shown on the TV. By default the TV uses the address it opened.
@@ -30,10 +33,14 @@ const publicId = (key) => crypto.createHash('sha256').update(key).digest('hex').
 const MIN_PLAYERS = 4;
 const TEAMS = ['pilot', 'controller'];
 const TICK_MS = 50; // the simulation runs 20 times a second while a session is on
+// Speeds the simulation up for tests (SIM_SPEED=5 runs five times faster). Leave unset to play.
+const SIM_SPEED = Number(process.env.SIM_SPEED) || 1;
 
 const state = {
   phase: 'lobby',     // 'lobby' or 'playing'
   players: new Map(), // public id -> { name, team: 'pilot' | 'controller' | null, streams }
+  airport: AIRPORTS.small,
+  sim: null,          // the flight simulation while a session is on
   startedAt: null,    // Date.now() when the session started
   elapsed: 0,         // whole seconds since the session started, shown on the TV
 };
@@ -69,6 +76,7 @@ function view() {
     players: [...state.players].map(([id, p]) => ({ id, name: p.name, team: p.team, connected: p.streams > 0 })),
     problem: state.phase === 'lobby' ? startProblem() : null,
     elapsed: state.elapsed,
+    airport: state.sim ? airportView(state.airport) : null,
     publicUrl: PUBLIC_URL || null,
   };
 }
@@ -90,9 +98,9 @@ function handleAction(a) {
       const id = publicId(key);
       const existing = state.players.get(id);
       if (existing) { existing.name = name; return { id }; } // rejoining keeps the team
-      // The phone usually opened its live-update stream before joining, so count it now.
+      // The phone usually opened its live-update connection before joining, so count it now.
       let open = 0;
-      for (const s of streams) if (s.playerId === id) open++;
+      for (const c of conns) if (c.playerId === id) open++;
       state.players.set(id, { name, team: null, streams: open });
       return { id };
     }
@@ -109,12 +117,21 @@ function handleAction(a) {
       const problem = startProblem();
       if (problem) throw new Error(problem);
       state.phase = 'playing';
+      state.sim = createSim(state.airport);
       state.startedAt = Date.now();
       state.elapsed = 0;
       return {};
     }
+    case 'runway': { // a pilot typed a runway: jump to final approach for it
+      const p = playerFor(key);
+      if (!state.sim || p.team !== 'pilot') throw new Error('Only pilots fly planes');
+      const out = state.sim.setRunway(publicId(key), a.runway);
+      sendFrame();
+      return out;
+    }
     case 'end': // from the TV: back to the lobby, teams kept
       state.phase = 'lobby';
+      state.sim = null;
       state.startedAt = null;
       state.elapsed = 0;
       return {};
@@ -123,9 +140,16 @@ function handleAction(a) {
   }
 }
 
-// The simulation loop. Phase 1 only keeps the session clock; planes arrive in phase 2.
+// Pilots in the order they joined, connected or not: a locked phone keeps its plane.
+function pilotIds() {
+  return [...state.players].filter(([, p]) => p.team === 'pilot').map(([id]) => id);
+}
+
+// The simulation loop: move the planes, send everyone their positions, and keep the session clock.
 function tick() {
   if (state.phase !== 'playing') return;
+  state.sim.tick((TICK_MS / 1000) * SIM_SPEED, pilotIds());
+  sendFrame();
   const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
   if (elapsed !== state.elapsed) {
     state.elapsed = elapsed;
@@ -134,40 +158,45 @@ function tick() {
 }
 setInterval(tick, TICK_MS);
 
-// ---------- live updates (server-sent events) ----------
+// ---------- live updates (WebSocket) ----------
 
-const streams = new Set(); // { res, playerId }
+const conns = new Set(); // { conn, playerId }
 
 function broadcast() {
-  const msg = `data: ${JSON.stringify(view())}\n\n`;
-  for (const s of streams) s.res.write(msg);
+  const msg = JSON.stringify(Object.assign({ t: 'state' }, view()));
+  for (const c of conns) c.conn.send(msg);
 }
 
-function openStream(req, res, url) {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache, no-transform',
-    'X-Accel-Buffering': 'no', // tell proxies not to hold events back
-    Connection: 'keep-alive',
-  });
-  res.write('retry: 2000\n\n');
+function sendFrame() {
+  if (!state.sim) return;
+  const msg = JSON.stringify({ t: 'frame', planes: state.sim.frame() });
+  for (const c of conns) c.conn.send(msg, true);
+}
+
+function onConnection(conn, url) {
   const key = url.searchParams.get('key');
-  const playerId = key ? publicId(key) : null;
-  const s = { res, playerId };
-  streams.add(s);
+  const playerId = key && key.length >= 16 && key.length <= 64 ? publicId(key) : null;
+  const c = { conn, playerId };
+  conns.add(c);
   const p = playerId && state.players.get(playerId);
   if (p) p.streams++;
   broadcast();
-  req.on('close', () => {
-    streams.delete(s);
+  conn.on('message', (text) => {
+    let m;
+    try { m = JSON.parse(text); } catch (e) { return; }
+    // Joystick and throttle from a pilot, many times a second.
+    if (m && m.t === 'input' && c.playerId && state.sim) state.sim.input(c.playerId, m);
+  });
+  conn.on('close', () => {
+    conns.delete(c);
     const q = playerId && state.players.get(playerId);
     if (q) q.streams = Math.max(0, q.streams - 1);
     broadcast();
   });
 }
 
-// Comment lines every 15 s keep idle connections open through Cloudflare and Caddy.
-setInterval(() => { for (const s of streams) s.res.write(':\n\n'); }, 15000);
+// A small message every 25 s keeps idle connections open through Cloudflare and Caddy.
+setInterval(() => { for (const c of conns) c.conn.send('{"t":"hi"}'); }, 25000);
 
 // ---------- HTTP ----------
 
@@ -177,6 +206,7 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.json': 'application/json; charset=utf-8',
 };
 const ROUTES = { '/': 'index.html', '/tv': 'tv.html' }; // delete '/tv' for a phone-only game
@@ -230,12 +260,13 @@ const server = http.createServer((req, res) => {
     return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       .end(JSON.stringify({ ok: true, version: process.env.GIT_SHA || 'dev' }));
   }
-  if (url.pathname === '/events') return openStream(req, res, url);
   if (url.pathname === '/qr.svg') return serveQr(res, url.searchParams.get('u') || '');
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { return res.writeHead(400).end('Bad request'); }
   serveStatic(res, p);
 });
+
+ws.attach(server, '/ws', onConnection);
 
 server.listen(PORT, () => {
   console.log(`Aviations Anonymous is running on :${PORT}`);
@@ -243,4 +274,4 @@ server.listen(PORT, () => {
 });
 
 // Node as PID 1 ignores SIGTERM by default, which makes `docker stop` wait 10 s.
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { for (const s of streams) s.res.end(); server.close(() => process.exit(0)); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { for (const c of conns) c.conn.close(1001); server.close(() => process.exit(0)); });

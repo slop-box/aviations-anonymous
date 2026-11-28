@@ -1,6 +1,7 @@
 FROM node:22-alpine
 WORKDIR /app
 COPY package.json server.js qr.js ./
+COPY lib ./lib
 COPY public ./public
 # Anything the game saves goes in /app/data (Slop Box mounts a volume there if the game needs one).
 RUN mkdir -p /app/data && chown node:node /app/data

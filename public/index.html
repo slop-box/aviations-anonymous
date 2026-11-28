@@ -43,11 +43,51 @@
 
   <!-- In a session -->
   <section id="playing" hidden>
-    <p class="muted"><span id="play-me"></span> · <span id="clock">0:00</span></p>
-    <div id="role-pilot" class="role pilot" hidden>
-      <h2>Cockpit</h2>
-      <p>Waiting for a plane. When you get one, call out its flight number to the controllers.</p>
+    <p class="muted session-line"><span id="play-me"></span> · <span id="clock">0:00</span></p>
+
+    <!-- Pilot: the cockpit -->
+    <div id="role-pilot" hidden>
+      <div id="no-plane" class="role pilot">
+        <h2>Cockpit</h2>
+        <p>Waiting for a plane. When you get one, call out its flight number to the controllers.</p>
+      </div>
+      <div id="cockpit" class="cockpit" hidden>
+        <div class="ck-head">
+          <span id="ck-flight" class="ck-flight"></span>
+          <span id="ck-type" class="ck-type"></span>
+        </div>
+        <p id="ck-status" class="ck-status"></p>
+        <div class="ck-panel">
+          <canvas id="ck-hdg" class="ck-tape" width="340" height="44"></canvas>
+          <div class="ck-gauges">
+            <div class="gauge"><span class="g-label">ALT</span><span id="g-alt" class="g-val">0</span><span class="g-unit">ft <b id="g-vs" class="g-vs"></b></span></div>
+            <div class="gauge"><span class="g-label">SPD</span><span id="g-spd" class="g-val">0</span><span class="g-unit">kt</span></div>
+            <div class="gauge"><span class="g-label">HDG</span><span id="g-hdg" class="g-val">000</span><span class="g-unit">deg</span></div>
+          </div>
+        </div>
+        <form id="rwy-form" class="ck-rwy" autocomplete="off">
+          <label for="rwy">RWY</label>
+          <input id="rwy" maxlength="6" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="from the tower">
+          <button class="btn" type="submit">Set</button>
+        </form>
+        <p id="ck-msg" class="ck-msg"></p>
+        <div class="ck-controls">
+          <div id="stick" class="stick">
+            <img class="stick-base" src="/assets/stick-base.png" alt="">
+            <img id="knob" class="stick-knob" src="/assets/stick-knob.png" alt="">
+            <span class="stick-label up">CLIMB</span>
+            <span class="stick-label down">DESCEND</span>
+            <span class="stick-label left">◀</span>
+            <span class="stick-label right">▶</span>
+          </div>
+          <div id="throttle" class="throttle">
+            <div class="thr-track"><div id="thr-fill" class="thr-fill"></div><div id="thr-handle" class="thr-handle"></div></div>
+            <span class="thr-label">THR</span>
+          </div>
+        </div>
+      </div>
     </div>
+
     <div id="role-controller" class="role controller" hidden>
       <h2>Tower</h2>
       <p>Listen for pilots calling their flight numbers, then find the plane and guide it in.</p>
@@ -55,6 +95,7 @@
   </section>
 </main>
 <script src="/common.js"></script>
+<script src="/cockpit.js"></script>
 <script src="/phone.js"></script>
 </body>
 </html>

@@ -33,35 +33,26 @@ function act(type, data = {}) {
   });
 }
 
-// Opens /events and keeps the latest state it received.
+// Opens the WebSocket (Node's own client) and keeps the latest state and plane frame it received.
 function watch(query = '') {
-  const w = { latest: null, close: () => {} };
-  http.get(BASE + '/events' + query, (res) => {
-    let buf = '';
-    res.setEncoding('utf8');
-    res.on('data', (chunk) => {
-      buf += chunk;
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const event = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        const line = event.split('\n').find((l) => l.startsWith('data: '));
-        if (line) w.latest = JSON.parse(line.slice(6));
-      }
-    });
-    w.close = () => res.destroy();
-  });
+  const w = { latest: null, planes: null, close: () => sock.close(), send: (m) => sock.send(JSON.stringify(m)) };
+  const sock = new WebSocket(BASE.replace('http', 'ws') + '/ws' + query);
+  sock.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'state') w.latest = m;
+    if (m.t === 'frame') w.planes = m.planes;
+  };
   return w;
 }
 
-async function until(fn, what) {
-  for (let i = 0; i < 50; i++) { if (fn()) return; await sleep(50); }
+async function until(fn, what, ms = 2500) {
+  for (let i = 0; i < ms / 50; i++) { if (fn()) return; await sleep(50); }
   throw new Error('Timed out waiting for ' + what);
 }
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: Object.assign({}, process.env, { PORT: String(PORT) }),
+    env: Object.assign({}, process.env, { PORT: String(PORT), SIM_SPEED: '5' }), // 5x faster flying
     stdio: 'ignore',
   });
   const watchers = [];
@@ -69,7 +60,7 @@ async function main() {
     for (let i = 0; i < 50; i++) { try { if ((await get('/healthz')).status === 200) break; } catch {} await sleep(100); }
     assert.deepEqual(JSON.parse((await get('/healthz')).body), { ok: true, version: 'dev' });
 
-    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript']]) {
+    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript'], ['/map.js', 'text/javascript'], ['/cockpit.js', 'text/javascript'], ['/assets/plane-medium.png', 'image/png']]) {
       const r = await get(p);
       assert.equal(r.status, 200, p);
       assert.ok(r.type.startsWith(type), p);
@@ -131,6 +122,50 @@ async function main() {
     assert.ok((await act('team', { key: late, team: 'controller' })).ok, 'latecomer picks a team');
 
     await until(() => tv.latest.elapsed >= 1, 'session clock to tick');
+
+    // ---------- flying ----------
+    const planeOf = (id) => (tv.planes || []).find((p) => p.p === id && p.m !== 'landed' && p.m !== 'crashed');
+    await until(() => planeOf(ids[0]) && planeOf(ids[1]), 'pilots to be handed planes');
+    assert.ok(tv.latest.airport && tv.latest.airport.ends.some((e) => e.name === '27'), 'the TV gets the airport');
+    const annPlane = planeOf(ids[0]);
+    assert.equal(annPlane.m, 'holding', 'new planes circle until flown');
+    assert.ok(!planeOf(ids[3]), 'controllers get no plane');
+    await until(() => tv.planes.some((p) => !p.p), 'spare planes waiting without a pilot');
+
+    // Runways: only real ones, only for pilots.
+    assert.match((await act('runway', { key: keys[0], runway: '18' })).error, /no runway 18/);
+    assert.match((await act('runway', { key: keys[0], runway: 'left' })).error, /runway number/);
+    assert.match((await act('runway', { key: keys[3], runway: '27' })).error, /Only pilots/);
+    const r = await act('runway', { key: keys[0], runway: 'rwy 27' });
+    assert.equal(r.runway, '27');
+    await until(() => planeOf(ids[0]) && planeOf(ids[0]).m === 'approach', 'final approach');
+    let p = planeOf(ids[0]);
+    assert.ok(Math.abs(p.h - 270) < 2 && Math.abs(p.y - 1550) < 30 && p.x > 4200, 'lined up east of runway 27, heading west');
+
+    // Holding the stick right turns right; the input must keep coming or the stick recentres.
+    const hold = (phone, input, ms) => new Promise((res) => {
+      const t = setInterval(() => phone.send(Object.assign({ t: 'input', throttle: 0.14 }, input)), 40);
+      setTimeout(() => { clearInterval(t); res(); }, ms);
+    });
+    await hold(phones[0], { turn: 1, pitch: 0 }, 300);
+    p = planeOf(ids[0]);
+    assert.ok(p.h > 275 && p.h < 330, 'turned right, heading now ' + p.h);
+
+    // Diving straight into the ground short of the runway crashes.
+    await hold(phones[0], { turn: 0, pitch: -1 }, 1500);
+    await until(() => tv.planes.some((q) => q.id === annPlane.id && q.m === 'crashed'), 'Ann to crash');
+
+    // Bob flies runway 09 properly: level until over the runway, then down.
+    await act('runway', { key: keys[1], runway: '9' });
+    await until(() => planeOf(ids[1]) && planeOf(ids[1]).r === '09', 'Bob on approach to 09');
+    const bobPlane = planeOf(ids[1]);
+    await until(() => planeOf(ids[1]).x > 2400, 'Bob over the runway', 6000);
+    await hold(phones[1], { turn: 0, pitch: -1 }, 1500);
+    await until(() => tv.planes.some((q) => q.id === bobPlane.id && q.m === 'landed'), 'Bob to land');
+
+    // Both get new planes once the old ones are cleared away.
+    await until(() => planeOf(ids[0]) && planeOf(ids[0]).id !== annPlane.id, 'Ann gets a new plane', 4000);
+    await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bobPlane.id, 'Bob gets a new plane', 4000);
     await act('end');
     await until(() => tv.latest.phase === 'lobby', 'back to the lobby');
     assert.equal(tv.latest.players.find((p) => p.name === 'Ann').team, 'pilot', 'teams are kept after a session');

@@ -34,16 +34,20 @@
   </section>
 </main>
 
-<!-- Session: the overhead airport map arrives in phase 2 -->
+<!-- Session: the whole airport from above -->
 <main id="playing" class="tv-session" hidden>
-  <p id="clock" class="clock">0:00</p>
-  <h1 class="title">Planes inbound…</h1>
-  <p class="muted">The airport map arrives soon.</p>
-  <button id="end" class="btn" type="button">End session</button>
+  <canvas id="map" class="map"></canvas>
+  <div class="tv-bar">
+    <span id="airport-name" class="airport-name"></span>
+    <span id="traffic" class="traffic"></span>
+    <span id="clock" class="clock">0:00</span>
+  </div>
+  <button id="end" class="btn end-btn" type="button">End session</button>
 </main>
 
 <p id="offline" class="offline" hidden>Reconnecting…</p>
 <script src="/common.js"></script>
+<script src="/map.js"></script>
 <script src="/tv-remote.js"></script>
 <script src="/tv.js"></script>
 </body>

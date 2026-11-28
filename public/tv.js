@@ -1,14 +1,13 @@
-// TV page: lobby with the join QR code and teams, then the session screen.
+// TV page: lobby with the join QR code and teams, then the whole airport from above.
 (function () {
   'use strict';
   var $ = Game.$;
   var shownUrl = null;
   var latest = null;
-
-  function clock(sec) {
-    var m = Math.floor(sec / 60), s = sec % 60;
-    return m + ':' + (s < 10 ? '0' : '') + s;
-  }
+  var canvas = $('#map');
+  var map = AirportMap.create(canvas);
+  var planes = AirportMap.interpolator();
+  var lastFrame = [];
 
   function fillList(el, players) {
     el.textContent = '';
@@ -45,8 +44,32 @@
       $('#problem').className = 'problem' + (s.problem ? '' : ' ready');
       $('#start').disabled = !!s.problem;
     } else {
-      $('#clock').textContent = clock(s.elapsed);
+      $('#clock').textContent = Game.clock(s.elapsed);
+      $('#airport-name').textContent = s.airport ? s.airport.name : '';
+      resize();
     }
+  }
+
+  // The canvas matches the screen's real pixels, so the map stays sharp on a 4K TV.
+  function resize() {
+    var w = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
+    var h = Math.round(canvas.clientHeight * (window.devicePixelRatio || 1));
+    if (w && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+  }
+  window.addEventListener('resize', resize);
+
+  function loop() {
+    if (latest && latest.phase === 'playing' && latest.airport) map.draw(latest.airport, planes.planes());
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function onFrame(f) {
+    planes.push(f.planes);
+    lastFrame = f.planes;
+    var flying = lastFrame.filter(function (p) { return p.m === 'holding' || p.m === 'manual' || p.m === 'approach'; });
+    var waiting = flying.filter(function (p) { return !p.p; }).length;
+    $('#traffic').textContent = flying.length + ' in the air' + (waiting ? ' · ' + waiting + ' waiting for a pilot' : '');
   }
 
   function start() { Game.act('start').catch(function () {}); }
@@ -60,5 +83,9 @@
     if (latest && latest.phase === 'lobby') start();
   });
 
-  Game.listen('', render, function (up) { $('#offline').hidden = up; });
+  Game.connect('', {
+    state: render,
+    frame: onFrame,
+    connection: function (up) { $('#offline').hidden = up; },
+  });
 })();

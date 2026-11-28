@@ -9,11 +9,6 @@
   var myId = null;
   var latest = null;
 
-  function clock(sec) {
-    var m = Math.floor(sec / 60), s = sec % 60;
-    return m + ':' + (s < 10 ? '0' : '') + s;
-  }
-
   function render() {
     var s = latest;
     var me = s && myId && s.players.filter(function (p) { return p.id === myId; })[0];
@@ -40,7 +35,7 @@
     }
 
     $('#play-me').textContent = me.name;
-    $('#clock').textContent = clock(s.elapsed);
+    $('#clock').textContent = Game.clock(s.elapsed);
     $('#role-pilot').hidden = me.team !== 'pilot';
     $('#role-controller').hidden = me.team !== 'controller';
   }
@@ -77,8 +72,18 @@
   var savedName = Game.store.get('name');
   if (savedName) { $('#name').value = savedName; join(savedName).catch(function () {}); }
 
-  Game.listen('?key=' + encodeURIComponent(key), function (s) { latest = s; render(); }, function (up) {
-    $('#offline').hidden = up;
+  // Each frame carries every plane; the cockpit shows this pilot's own.
+  function onFrame(f) {
+    if (!latest || latest.phase !== 'playing' || !myId) return;
+    var mine = f.planes.filter(function (p) { return p.p === myId; })[0] || null;
+    Cockpit.update(mine);
+  }
+
+  var conn = Game.connect('?key=' + encodeURIComponent(key), {
+    state: function (s) { latest = s; render(); },
+    frame: onFrame,
+    connection: function (up) { $('#offline').hidden = up; },
   });
+  Cockpit.init(conn.send, key);
   render();
 })();
