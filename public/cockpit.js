@@ -86,7 +86,7 @@ var Cockpit = (function () {
   // The windshield, redrawn every animation frame with smooth movement between server frames.
   function loop() {
     if (plane && airport && window.THREE) {
-      if (!view) view = Scene3D.create($('#ck-3d'), { pixelHeight: 150, fov: 62 });
+      if (!view) view = Scene3D.create($('#ck-3d'), { pixelHeight: 180, fov: 62 });
       var all = interp.planes();
       var mine = all.filter(function (q) { return q.id === plane.id; })[0] || plane;
       view.setPlanes(all, mine.id);
@@ -120,7 +120,9 @@ var Cockpit = (function () {
     $('#knob').style.transform = 'translate(' + (stick.x * r) + 'px,' + (-stick.y * r) + 'px)';
   }
 
-  // One finger on the stick: x turns, up climbs, down descends. Lifting the finger recentres it.
+  // One finger on the stick: x turns, up climbs, down descends. The stick stays where it's left,
+  // so the pilot can let go to work the other controls and keep the same turn and descent.
+  // LEVEL puts it back in the middle.
   function bindStick() {
     var el = $('#stick');
     var pointerId = null;
@@ -148,13 +150,16 @@ var Cockpit = (function () {
       if (e.pointerId !== pointerId) return;
       pointerId = null;
       stick.active = false;
-      stick.x = 0; stick.y = 0;
       el.className = 'stick';
-      moveKnob();
       sendInput();
     }
     el.addEventListener('pointerup', release);
     el.addEventListener('pointercancel', release);
+    $('#center').addEventListener('click', function () {
+      stick.x = 0; stick.y = 0;
+      moveKnob();
+      sendInput();
+    });
   }
 
   function bindThrottle() {
@@ -187,9 +192,9 @@ var Cockpit = (function () {
     dirty = false;
   }
 
-  // While the stick or throttle is held, send 20 times a second (the server recentres a stick it
-  // hasn't heard from in a second, in case the phone drops out).
-  setInterval(function () { if (stick.active || throttleActive || dirty) sendInput(); }, 50);
+  // While the stick is off centre or a control is held, send 20 times a second. The server
+  // recentres a stick it hasn't heard from in a second, in case the phone drops out.
+  setInterval(function () { if (stick.active || stick.x || stick.y || throttleActive || dirty) sendInput(); }, 50);
 
   function message(text, isError) {
     $('#ck-msg').className = 'ck-msg' + (isError ? ' error' : '');
@@ -220,21 +225,43 @@ var Cockpit = (function () {
         message('Aborted ' + out.flight + '. New plane coming.', true);
       }).catch(function (err) { message(err.message, true); });
     });
-    // The first touch in the cockpit asks for full screen, sideways, where the browser allows it.
-    document.addEventListener('pointerdown', function goFull() {
-      if (!plane) return;
-      document.removeEventListener('pointerdown', goFull);
-      var el = document.documentElement;
-      var req = el.requestFullscreen || el.webkitRequestFullscreen;
-      if (req) {
-        try {
-          var p = req.call(el);
-          if (p && p.then) p.then(function () {
-            if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
-          }).catch(function () {});
-        } catch (err) { /* fine */ }
+    bindFullScreen();
+  }
+
+  // Getting rid of the browser bars. Android: real full screen, turned sideways. iPhone (no
+  // full screen for pages): the page grows taller so a swipe up hides the bars, then LOCK VIEW
+  // stops it scrolling back.
+  function bindFullScreen() {
+    var el = document.documentElement;
+    var req = el.requestFullscreen || el.webkitRequestFullscreen;
+    function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+    function refresh() {
+      $('#fs-btn').hidden = isFull() || document.body.classList.contains('locked');
+    }
+    $('#fs-btn').addEventListener('click', function () {
+      var p = null;
+      try { p = req ? req.call(el) : null; } catch (err) { p = null; }
+      if (p && p.then) {
+        p.then(function () {
+          if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+        }).catch(scrollMode);
+      } else if (!req) {
+        scrollMode();
       }
     });
+    function scrollMode() {
+      document.body.classList.add('scroll-mode');
+      $('#scroll-hint').hidden = false;
+      $('#fs-btn').hidden = true;
+    }
+    $('#lock-btn').addEventListener('click', function () {
+      document.body.classList.remove('scroll-mode');
+      document.body.classList.add('locked');
+      $('#scroll-hint').hidden = true;
+      refresh();
+    });
+    document.addEventListener('fullscreenchange', refresh);
+    document.addEventListener('webkitfullscreenchange', refresh);
   }
 
   function init(sendFn, playerKey) {

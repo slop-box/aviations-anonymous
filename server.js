@@ -173,7 +173,14 @@ function tick() {
     if (state.pauseLeft <= 0) { state.pauseLeft = 0; state.crash = null; broadcast(); }
     return;
   }
-  const out = state.sim.tick(dt, pilotIds());
+  let out;
+  try {
+    out = state.sim.tick(dt, pilotIds());
+  } catch (e) {
+    // A bug in one tick shouldn't end everyone's game: log it and carry on with the next.
+    console.error('tick failed:', e.stack);
+    return;
+  }
   sendFrame();
   if (out.crashes.length) {
     state.pauseLeft = PAUSE_SECONDS;

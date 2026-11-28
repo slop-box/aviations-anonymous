@@ -63,6 +63,11 @@
             <div class="hud-right"><span class="hud-label">ALT</span><b id="g-alt">0</b><span class="hud-label">FT <i id="g-vs"></i></span></div>
             <div class="hud-bottom"><span id="hud-gear" class="hud-gear">GEAR UP</span><span id="ck-status" class="hud-status"></span></div>
           </div>
+          <button id="fs-btn" class="fs-btn" type="button">⛶ FULL SCREEN</button>
+          <div id="scroll-hint" class="scroll-hint" hidden>
+            <p>Swipe up on the view to hide the browser bars, then</p>
+            <button id="lock-btn" class="btn" type="button">LOCK VIEW</button>
+          </div>
         </div>
         <!-- The deck: throttle, gear, runway and abort on the left; the joystick on the right -->
         <div class="ck-deck">
@@ -80,11 +85,14 @@
             <p id="ck-msg" class="ck-msg"></p>
             <button id="abort" class="abort" type="button">ABORT</button>
           </div>
-          <div id="stick" class="stick">
-            <img class="stick-base" src="/assets/stick-base.png" alt="">
-            <img id="knob" class="stick-knob" src="/assets/stick-knob.png" alt="">
-            <span class="stick-label up">CLIMB</span>
-            <span class="stick-label down">DESCEND</span>
+          <div class="stick-wrap">
+            <div id="stick" class="stick">
+              <img class="stick-base" src="/assets/stick-base.png" alt="">
+              <img id="knob" class="stick-knob" src="/assets/stick-knob.png" alt="">
+              <span class="stick-label up">CLIMB</span>
+              <span class="stick-label down">DESCEND</span>
+            </div>
+            <button id="center" class="center-btn" type="button">LEVEL</button>
           </div>
         </div>
         <div class="rotate-hint">Turn your phone sideways to fly ↻</div>
@@ -122,7 +130,7 @@
   <p id="crash-type" class="crash-type"></p>
   <p id="crash-text" class="crash-text"></p>
   <p id="crash-you" class="crash-you"></p>
-  <p class="crash-watch">Watch the TV · <span id="crash-left"></span></p>
+  <p id="crash-left" class="crash-watch"></p>
 </div>
 <script src="/common.js"></script>
 <script src="/vendor/three.min.js"></script>

@@ -84,6 +84,7 @@
     if (!latest || latest.phase !== 'playing' || !myId) return;
     if (myTeam() === 'pilot') {
       var mine = f.planes.filter(function (p) { return p.p === myId; })[0] || null;
+      if (myCrash && mine && !latest.paused) { myCrash = false; clearInterval(crashTimer); $('#crash').hidden = true; }
       Cockpit.update(mine, f.planes, latest.airport);
     } else {
       Tower.frame(f.planes);
@@ -92,21 +93,26 @@
 
   // A crash freezes the game: say what happened and send everyone's eyes to the TV.
   var TITLES = { midair: 'MID-AIR COLLISION', runway: 'RUNWAY COLLISION', ground: 'GROUND COLLISION' };
+  // A pilot who crashed sees "YOU CRASHED INTO ..." until their next plane arrives (the server
+  // waits a few seconds after the replay before handing one over).
   var crashTimer = null;
+  var myCrash = false;
   function onCrash(c) {
     var first = c.crashes[0];
-    $('#crash-type').textContent = TITLES[first.type] || 'CRASH';
-    $('#crash-text').textContent = c.crashes.map(function (x) { return x.text; }).join(' · ');
-    var mine = c.crashes.some(function (x) { return x.pilots.indexOf(myId) >= 0; });
-    $('#crash-you').textContent = mine ? 'That was you!' : '';
-    $('#crash').className = 'crash-screen ' + first.type;
+    var mine = c.crashes.filter(function (x) { return x.you && x.you[myId]; })[0];
+    myCrash = !!mine;
+    $('#crash-type').textContent = mine ? 'YOU CRASHED' : TITLES[first.type] || 'CRASH';
+    $('#crash-you').textContent = mine ? mine.you[myId] : '';
+    $('#crash-text').textContent = mine ? TITLES[mine.type] : c.crashes.map(function (x) { return x.text; }).join(' · ');
+    $('#crash').className = 'crash-screen ' + first.type + (mine ? ' mine' : '');
     $('#crash').hidden = false;
     var until = Date.now() + c.seconds * 1000;
     clearInterval(crashTimer);
     function tickDown() {
       var left = Math.ceil((until - Date.now()) / 1000);
-      $('#crash-left').textContent = 'back in ' + Math.max(0, left);
-      if (left <= 0) { clearInterval(crashTimer); $('#crash').hidden = true; }
+      if (left > 0) $('#crash-left').textContent = 'Watch the TV · back in ' + left;
+      else if (myCrash) $('#crash-left').textContent = 'A new plane is on its way…';
+      else { clearInterval(crashTimer); $('#crash').hidden = true; }
     }
     tickDown();
     crashTimer = setInterval(tickDown, 250);
@@ -117,7 +123,7 @@
       latest = s;
       render();
       if (s.phase === 'playing' && myTeam() === 'controller') Tower.update(s);
-      if (!s.paused) $('#crash').hidden = true;
+      if (!s.paused && !myCrash) $('#crash').hidden = true;
     },
     frame: onFrame,
     crash: onCrash,

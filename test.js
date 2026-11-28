@@ -170,6 +170,7 @@ async function main() {
     await hold(phones[0], { turn: 0, pitch: -1 }, 1500);
     await until(() => tv.crash && tv.crash.crashes[0].flights.includes(annPlane.f), 'Ann to crash');
     assert.equal(tv.crash.crashes[0].type, 'ground');
+    assert.equal(tv.crash.crashes[0].you[ids[0]], 'INTO THE GROUND', 'Ann is told what she hit');
     assert.ok(tv.crash.frames.length > 10, 'the crash comes with frames to replay');
     await until(() => tv.latest.paused, 'the game to pause');
     await until(() => !tv.latest.paused, 'the game to carry on', 4000);
@@ -192,6 +193,7 @@ async function main() {
     await until(() => tv.crash && tv.crash.crashes[0].flights.includes(ann2.f), 'Ann to belly-flop');
     assert.equal(tv.crash.crashes[0].type, 'runway');
     assert.match(tv.crash.crashes[0].text, /gear up/);
+    assert.match(tv.crash.crashes[0].you[ids[0]], /WITH THE GEAR UP/);
     await until(() => !tv.latest.paused, 'the game to carry on', 4000);
 
     // Bob gets a new plane after landing, and can abort it for another.

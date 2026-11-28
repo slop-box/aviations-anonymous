@@ -92,12 +92,16 @@ var Scene3D = (function () {
   function create(canvas, opts) {
     opts = opts || {};
     var pixelHeight = opts.pixelHeight || 200; // the scene's real height in pixels before scaling up
-    var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, powerPreference: 'low-power' });
+    // Anti-aliasing at the low resolution stops thin, distant things (trees, hangar roofs, runway
+    // edges) flickering on and off as the camera moves; the upscale still gives chunky pixels.
+    // A logarithmic depth buffer stops faces that nearly touch (the ground layers, the terminal's
+    // glass band) fighting over which is in front, which showed as flashing at a distance.
+    var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'low-power' });
     renderer.setPixelRatio(1);
     var scene = new THREE.Scene();
     scene.background = new THREE.Color(SKY);
     scene.fog = new THREE.Fog(SKY, 3000, 11000);
-    var camera = new THREE.PerspectiveCamera(opts.fov || 60, 16 / 9, 1, 20000);
+    var camera = new THREE.PerspectiveCamera(opts.fov || 60, 16 / 9, 2, 20000);
     scene.add(new THREE.HemisphereLight(0xdff2ff, 0x4f6b3a, 1.6));
     var sun = new THREE.DirectionalLight(0xfff4dd, 1.6);
     sun.position.set(-0.4, 1, 0.3);
@@ -115,7 +119,7 @@ var Scene3D = (function () {
       // Plain grass out to the horizon, under the painted airport.
       var far = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), new THREE.MeshLambertMaterial({ color: 0x4f7d3a }));
       far.rotation.x = -Math.PI / 2;
-      far.position.set(airport.w / 2, -0.5, airport.h / 2);
+      far.position.set(airport.w / 2, -4, airport.h / 2); // well below the airport, so they never fight
       world.add(far);
       var ground = new THREE.Mesh(new THREE.PlaneGeometry(airport.w, airport.h), new THREE.MeshLambertMaterial({ map: groundTexture(airport) }));
       ground.rotation.x = -Math.PI / 2;
@@ -127,7 +131,7 @@ var Scene3D = (function () {
       var term = new THREE.Mesh(new THREE.BoxGeometry(t.w, 18, t.h * 0.5), new THREE.MeshLambertMaterial({ color: 0xc8cbd0 }));
       term.position.set(t.x + t.w / 2, 9, t.y + t.h * 0.25);
       world.add(term);
-      var glass = new THREE.Mesh(new THREE.BoxGeometry(t.w + 1, 6, t.h * 0.5 + 1), new THREE.MeshLambertMaterial({ color: 0x2d5571 }));
+      var glass = new THREE.Mesh(new THREE.BoxGeometry(t.w + 4, 6, t.h * 0.5 + 4), new THREE.MeshLambertMaterial({ color: 0x2d5571 }));
       glass.position.set(t.x + t.w / 2, 10, t.y + t.h * 0.25);
       world.add(glass);
 
@@ -149,7 +153,7 @@ var Scene3D = (function () {
       for (var i = 0; i < 260; i++) {
         var x = rnd() * airport.w, z = rnd() * airport.h;
         if (x > 1700 && x < 4700 && z > 1100 && z < 2500) continue;
-        put('tree', x, z, rnd() * 6, 1.5 + rnd() * 2);
+        put('tree', x, z, rnd() * 6, 2 + rnd() * 2);
       }
       scene.add(world);
       worldFor = airport.id;
