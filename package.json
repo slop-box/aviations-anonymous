@@ -1,0 +1,15 @@
+{
+  "name": "aviations-anonymous",
+  "version": "1.0.0",
+  "description": "A Slop Box party game.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js",
+    "set-id": "node scripts/set-id.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
