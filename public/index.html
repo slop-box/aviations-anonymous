@@ -52,50 +52,84 @@
         <p>Waiting for a plane. When you get one, call out its flight number to the controllers.</p>
       </div>
       <div id="cockpit" class="cockpit" hidden>
-        <div class="ck-head">
-          <span id="ck-flight" class="ck-flight"></span>
-          <span id="ck-type" class="ck-type"></span>
-        </div>
-        <p id="ck-status" class="ck-status"></p>
-        <div class="ck-panel">
-          <canvas id="ck-hdg" class="ck-tape" width="340" height="44"></canvas>
-          <div class="ck-gauges">
-            <div class="gauge"><span class="g-label">ALT</span><span id="g-alt" class="g-val">0</span><span class="g-unit">ft <b id="g-vs" class="g-vs"></b></span></div>
-            <div class="gauge"><span class="g-label">SPD</span><span id="g-spd" class="g-val">0</span><span class="g-unit">kt</span></div>
-            <div class="gauge"><span class="g-label">HDG</span><span id="g-hdg" class="g-val">000</span><span class="g-unit">deg</span></div>
+        <!-- The windshield: live 3D, the window frame over it, and a heads-up display -->
+        <div class="ck-view">
+          <canvas id="ck-3d" class="ck-3d"></canvas>
+          <img class="ck-frame" src="/assets/cockpit-frame.png" alt="">
+          <div class="hud">
+            <div class="hud-top"><span id="ck-flight" class="hud-flight"></span> <span id="ck-type" class="hud-type"></span></div>
+            <canvas id="ck-hdg" class="hud-tape" width="240" height="28"></canvas>
+            <div class="hud-left"><span class="hud-label">SPD</span><b id="g-spd">0</b><span class="hud-label">KT</span></div>
+            <div class="hud-right"><span class="hud-label">ALT</span><b id="g-alt">0</b><span class="hud-label">FT <i id="g-vs"></i></span></div>
+            <div class="hud-bottom"><span id="hud-gear" class="hud-gear">GEAR UP</span><span id="ck-status" class="hud-status"></span></div>
           </div>
         </div>
-        <form id="rwy-form" class="ck-rwy" autocomplete="off">
-          <label for="rwy">RWY</label>
-          <input id="rwy" maxlength="6" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="from the tower">
-          <button class="btn" type="submit">Set</button>
-        </form>
-        <p id="ck-msg" class="ck-msg"></p>
-        <div class="ck-controls">
+        <!-- The deck: throttle, gear, runway and abort on the left; the joystick on the right -->
+        <div class="ck-deck">
+          <div id="throttle" class="throttle">
+            <div class="thr-track"><div id="thr-fill" class="thr-fill"></div><div id="thr-handle" class="thr-handle"></div></div>
+            <span class="thr-label">THR</span>
+          </div>
+          <button id="gear" class="gear-lever up" type="button"><span class="gear-knob"></span><span id="gear-text" class="gear-text">GEAR UP</span></button>
+          <div class="deck-col">
+            <form id="rwy-form" class="ck-rwy" autocomplete="off">
+              <label for="rwy">RWY</label>
+              <input id="rwy" maxlength="6" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ask tower">
+              <button class="btn" type="submit">Set</button>
+            </form>
+            <p id="ck-msg" class="ck-msg"></p>
+            <button id="abort" class="abort" type="button">ABORT</button>
+          </div>
           <div id="stick" class="stick">
             <img class="stick-base" src="/assets/stick-base.png" alt="">
             <img id="knob" class="stick-knob" src="/assets/stick-knob.png" alt="">
             <span class="stick-label up">CLIMB</span>
             <span class="stick-label down">DESCEND</span>
-            <span class="stick-label left">◀</span>
-            <span class="stick-label right">▶</span>
-          </div>
-          <div id="throttle" class="throttle">
-            <div class="thr-track"><div id="thr-fill" class="thr-fill"></div><div id="thr-handle" class="thr-handle"></div></div>
-            <span class="thr-label">THR</span>
           </div>
         </div>
+        <div class="rotate-hint">Turn your phone sideways to fly ↻</div>
       </div>
     </div>
 
-    <div id="role-controller" class="role controller" hidden>
-      <h2>Tower</h2>
-      <p>Listen for pilots calling their flight numbers, then find the plane and guide it in.</p>
+    <!-- Controller: look up flights, read the timetable -->
+    <div id="role-controller" class="tower" hidden>
+      <form id="lookup-form" class="lookup" autocomplete="off">
+        <input id="lookup" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Flight #, like A42">
+        <button class="btn" type="submit">Look up</button>
+      </form>
+      <p id="lookup-msg" class="error"></p>
+      <div id="recent" class="chips"></div>
+
+      <div id="card" class="card" hidden>
+        <div class="card-head">
+          <span id="c-flight" class="c-flight"></span>
+          <span id="c-kind" class="c-kind"></span>
+        </div>
+        <p id="c-status" class="c-status"></p>
+        <canvas id="c-radar" class="c-radar" width="640" height="400"></canvas>
+        <dl id="c-grid" class="c-grid"></dl>
+      </div>
+
+      <h3 class="tower-h">AI timetable</h3>
+      <table class="timetable"><tbody id="timetable"></tbody></table>
+
+      <h3 class="tower-h">Everyone in the air</h3>
+      <div id="all-flights" class="chips"></div>
     </div>
   </section>
 </main>
+<div id="crash" class="crash-screen" hidden>
+  <p id="crash-type" class="crash-type"></p>
+  <p id="crash-text" class="crash-text"></p>
+  <p id="crash-you" class="crash-you"></p>
+  <p class="crash-watch">Watch the TV · <span id="crash-left"></span></p>
+</div>
 <script src="/common.js"></script>
+<script src="/vendor/three.min.js"></script>
+<script src="/map.js"></script>
+<script src="/scene3d.js"></script>
 <script src="/cockpit.js"></script>
+<script src="/tower.js"></script>
 <script src="/phone.js"></script>
 </body>
 </html>

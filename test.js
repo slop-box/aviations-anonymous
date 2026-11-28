@@ -41,6 +41,7 @@ function watch(query = '') {
     const m = JSON.parse(e.data);
     if (m.t === 'state') w.latest = m;
     if (m.t === 'frame') w.planes = m.planes;
+    if (m.t === 'crash') w.crash = m;
   };
   return w;
 }
@@ -52,7 +53,7 @@ async function until(fn, what, ms = 2500) {
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: Object.assign({}, process.env, { PORT: String(PORT), SIM_SPEED: '5' }), // 5x faster flying
+    env: Object.assign({}, process.env, { PORT: String(PORT), SIM_SPEED: '5', SIM_AI_START: '70' }), // 5x faster flying, AI traffic from 70 s
     stdio: 'ignore',
   });
   const watchers = [];
@@ -60,7 +61,7 @@ async function main() {
     for (let i = 0; i < 50; i++) { try { if ((await get('/healthz')).status === 200) break; } catch {} await sleep(100); }
     assert.deepEqual(JSON.parse((await get('/healthz')).body), { ok: true, version: 'dev' });
 
-    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript'], ['/map.js', 'text/javascript'], ['/cockpit.js', 'text/javascript'], ['/assets/plane-medium.png', 'image/png']]) {
+    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript'], ['/map.js', 'text/javascript'], ['/cockpit.js', 'text/javascript'], ['/assets/plane-medium.png', 'image/png'], ['/scene3d.js', 'text/javascript'], ['/tower.js', 'text/javascript'], ['/vendor/three.min.js', 'text/javascript'], ['/models/plane_medium.json', 'application/json'], ['/assets/cockpit-frame.png', 'image/png']]) {
       const r = await get(p);
       assert.equal(r.status, 200, p);
       assert.ok(r.type.startsWith(type), p);
@@ -69,6 +70,7 @@ async function main() {
     assert.equal((await get('/qr.svg?u=javascript:alert(1)')).status, 400);
 
     const tv = watch();
+    global.lastPlanes = () => tv.planes || [];
     const names = ['Ann', 'Bob', 'Cat', 'Dan', 'Eve'];
     const keys = names.map((n) => n[0].toLowerCase().repeat(32));
     const phones = keys.map((k) => watch('?key=' + k));
@@ -124,48 +126,82 @@ async function main() {
     await until(() => tv.latest.elapsed >= 1, 'session clock to tick');
 
     // ---------- flying ----------
-    const planeOf = (id) => (tv.planes || []).find((p) => p.p === id && p.m !== 'landed' && p.m !== 'crashed');
+    const live = (q) => q.m !== 'crashed' && q.m !== 'rollout' && q.m !== 'taxi' && q.m !== 'parked';
+    const planeOf = (id) => (tv.planes || []).find((p) => p.p === id && live(p));
     await until(() => planeOf(ids[0]) && planeOf(ids[1]), 'pilots to be handed planes');
-    assert.ok(tv.latest.airport && tv.latest.airport.ends.some((e) => e.name === '27'), 'the TV gets the airport');
+    const runwayNames = tv.latest.airport.ends.map((e) => e.name).sort().join(',');
+    assert.equal(runwayNames, '09L,09R,27L,27R', 'two parallel runways');
     const annPlane = planeOf(ids[0]);
     assert.equal(annPlane.m, 'holding', 'new planes circle until flown');
     assert.ok(!planeOf(ids[3]), 'controllers get no plane');
-    await until(() => tv.planes.some((p) => !p.p), 'spare planes waiting without a pilot');
+    await until(() => tv.planes.some((p) => !p.p && p.k === 'p'), 'spare planes waiting without a pilot');
 
-    // Runways: only real ones, only for pilots.
+    // Controllers can look flights up: gate, runway, landing time, fuel.
+    await until(() => tv.latest.flights.some((f) => f.f === annPlane.f), 'flight details');
+    const info = tv.latest.flights.find((f) => f.f === annPlane.f);
+    assert.ok(info.gate && /^27[LR]$/.test(info.suggested) && info.land > 0 && info.atGate > info.land && info.fuelEnd > 0, 'flight card details');
+    assert.ok(tv.latest.schedule.length >= 5 && tv.latest.schedule.every((t) => /^27[LR]$/.test(t.runway)), 'AI timetable uses the active runways');
+
+    // Runways: only real ones, only for pilots, and say which side.
     assert.match((await act('runway', { key: keys[0], runway: '18' })).error, /no runway 18/);
-    assert.match((await act('runway', { key: keys[0], runway: 'left' })).error, /runway number/);
-    assert.match((await act('runway', { key: keys[3], runway: '27' })).error, /Only pilots/);
-    const r = await act('runway', { key: keys[0], runway: 'rwy 27' });
-    assert.equal(r.runway, '27');
+    assert.match((await act('runway', { key: keys[0], runway: 'left' })).error, /Type a runway/);
+    assert.match((await act('runway', { key: keys[0], runway: '27' })).error, /Which one: 27L or 27R/);
+    assert.match((await act('runway', { key: keys[3], runway: '27L' })).error, /Only pilots/);
+    assert.equal((await act('runway', { key: keys[0], runway: 'rwy 27l' })).runway, '27L');
     await until(() => planeOf(ids[0]) && planeOf(ids[0]).m === 'approach', 'final approach');
     let p = planeOf(ids[0]);
-    assert.ok(Math.abs(p.h - 270) < 2 && Math.abs(p.y - 1550) < 30 && p.x > 4200, 'lined up east of runway 27, heading west');
+    assert.ok(Math.abs(p.h - 270) < 2 && Math.abs(p.y - 1600) < 30 && p.x > 4200, 'lined up east of 27L, heading west');
 
     // Holding the stick right turns right; the input must keep coming or the stick recentres.
     const hold = (phone, input, ms) => new Promise((res) => {
       const t = setInterval(() => phone.send(Object.assign({ t: 'input', throttle: 0.14 }, input)), 40);
       setTimeout(() => { clearInterval(t); res(); }, ms);
     });
+    // Holds the stick until cond() is true (or ms runs out), so a slow machine can't cut it short.
+    const holdUntil = async (phone, input, cond, ms) => {
+      const t = setInterval(() => phone.send(Object.assign({ t: 'input', throttle: 0.14 }, input)), 40);
+      try { await until(cond, 'the plane to get there', ms); } finally { clearInterval(t); }
+    };
     await hold(phones[0], { turn: 1, pitch: 0 }, 300);
     p = planeOf(ids[0]);
     assert.ok(p.h > 275 && p.h < 330, 'turned right, heading now ' + p.h);
 
-    // Diving straight into the ground short of the runway crashes.
+    // Diving into a field crashes, and freezes the game for a replay.
     await hold(phones[0], { turn: 0, pitch: -1 }, 1500);
-    await until(() => tv.planes.some((q) => q.id === annPlane.id && q.m === 'crashed'), 'Ann to crash');
+    await until(() => tv.crash && tv.crash.crashes[0].flights.includes(annPlane.f), 'Ann to crash');
+    assert.equal(tv.crash.crashes[0].type, 'ground');
+    assert.ok(tv.crash.frames.length > 10, 'the crash comes with frames to replay');
+    await until(() => tv.latest.paused, 'the game to pause');
+    await until(() => !tv.latest.paused, 'the game to carry on', 4000);
 
-    // Bob flies runway 09 properly: level until over the runway, then down.
-    await act('runway', { key: keys[1], runway: '9' });
-    await until(() => planeOf(ids[1]) && planeOf(ids[1]).r === '09', 'Bob on approach to 09');
+    // Bob lands on 09R properly: gear down, level until over the runway, then gently down.
+    await act('runway', { key: keys[1], runway: '9r' });
+    await until(() => planeOf(ids[1]) && planeOf(ids[1]).r === '09R', 'Bob on approach to 09R');
     const bobPlane = planeOf(ids[1]);
-    await until(() => planeOf(ids[1]).x > 2400, 'Bob over the runway', 6000);
-    await hold(phones[1], { turn: 0, pitch: -1 }, 1500);
-    await until(() => tv.planes.some((q) => q.id === bobPlane.id && q.m === 'landed'), 'Bob to land');
+    await hold(phones[1], { turn: 0, pitch: 0, gear: true }, 200);
+    await until(() => planeOf(ids[1]) && planeOf(ids[1]).x > 2300, 'Bob over the runway', 6000);
+    await holdUntil(phones[1], { turn: 0, pitch: -0.3, gear: true }, () => tv.planes.some((q) => q.id === bobPlane.id && q.a === 0), 15000);
+    await until(() => tv.planes.some((q) => q.id === bobPlane.id && (q.m === 'rollout' || q.m === 'taxi')), 'Bob to land');
 
-    // Both get new planes once the old ones are cleared away.
+    // Ann's next plane forgets the gear: a belly landing is a runway collision.
     await until(() => planeOf(ids[0]) && planeOf(ids[0]).id !== annPlane.id, 'Ann gets a new plane', 4000);
+    const ann2 = planeOf(ids[0]);
+    await act('runway', { key: keys[0], runway: '09R' });
+    await until(() => planeOf(ids[0]) && planeOf(ids[0]).x > 2300, 'Ann over the runway', 6000);
+    await holdUntil(phones[0], { turn: 0, pitch: -0.3, gear: false }, () => tv.crash && tv.crash.crashes[0].flights.includes(ann2.f), 15000);
+    await until(() => tv.crash && tv.crash.crashes[0].flights.includes(ann2.f), 'Ann to belly-flop');
+    assert.equal(tv.crash.crashes[0].type, 'runway');
+    assert.match(tv.crash.crashes[0].text, /gear up/);
+    await until(() => !tv.latest.paused, 'the game to carry on', 4000);
+
+    // Bob gets a new plane after landing, and can abort it for another.
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bobPlane.id, 'Bob gets a new plane', 4000);
+    const bob2 = planeOf(ids[1]);
+    assert.equal((await act('abort', { key: keys[1] })).flight, bob2.f);
+    await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bob2.id, 'Bob gets another plane after aborting', 4000);
+
+    // AI traffic shows up on its timetable.
+    await until(() => tv.planes.some((q) => q.k === 'ai'), 'AI traffic', 20000);
     await act('end');
     await until(() => tv.latest.phase === 'lobby', 'back to the lobby');
     assert.equal(tv.latest.players.find((p) => p.name === 'Ann').team, 'pilot', 'teams are kept after a session');
@@ -173,6 +209,7 @@ async function main() {
     console.log('PASS');
   } catch (e) {
     console.error('FAIL:', e.message);
+    if (global.lastPlanes) console.error(JSON.stringify(global.lastPlanes().filter((q) => q.k === 'p')));
     process.exitCode = 1;
   } finally {
     watchers.forEach((w) => w.close());

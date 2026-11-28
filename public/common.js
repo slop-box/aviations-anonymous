@@ -18,6 +18,7 @@ var Game = (function () {
   // phone, and the server sends the full state again on every connect.
   //   handlers.state(s)      lobby and session state, on every change
   //   handlers.frame(f)      plane positions, 20 times a second during a session
+  //   handlers.crash(c)      a crash: the game is paused for a slow-motion replay
   //   handlers.connection(up)
   // Returns { send(obj) }, which quietly drops messages while disconnected.
   function connect(query, handlers) {
@@ -35,6 +36,7 @@ var Game = (function () {
         try { m = JSON.parse(e.data); } catch (err) { return; }
         if (m.t === 'state' && handlers.state) handlers.state(m);
         else if (m.t === 'frame' && handlers.frame) handlers.frame(m);
+        else if (m.t === 'crash' && handlers.crash) handlers.crash(m);
       };
       sock.onclose = function () {
         if (handlers.connection) handlers.connection(false);

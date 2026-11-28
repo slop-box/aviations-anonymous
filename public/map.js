@@ -61,7 +61,10 @@ var AirportMap = (function () {
     manual: '#ffffff',
     approach: '#ffb627',
     landed: '#3ddc97',
+    rollout: '#3ddc97',
+    taxi: '#c9d3e3',
     crashed: '#ff5d5d',
+    ai: '#7cf3ff',       // planes nobody plays
   };
 
   // ---------- ground ----------
@@ -216,7 +219,7 @@ var AirportMap = (function () {
       }
       planes.forEach(function (p) {
         var t = trails[p.id];
-        if (!t || p.m === 'landed' || p.m === 'crashed') return;
+        if (!t || p.a <= 0) return;
         for (var i = 0; i < t.length; i++) {
           var q = toScreen(view, t[i].x, t[i].y);
           ctx.fillStyle = 'rgba(255,255,255,' + (0.08 + 0.35 * (i / t.length)) + ')';
@@ -256,12 +259,14 @@ var AirportMap = (function () {
         }
 
         // Data block: flight number, altitude in hundreds of feet, and what it's doing.
-        var color = COLORS[p.m] || '#fff';
+        var color = p.m === 'crashed' ? COLORS.crashed : p.k === 'ai' ? COLORS.ai : COLORS[p.m] || '#fff';
         var lx = s[0] + size * 0.55, ly = s[1] - size * 0.55;
         // Altitude in hundreds of feet, three digits like real radar: 4,000 ft shows as 040.
         var h100 = Math.round(p.a / 100);
-        var alt = p.m === 'landed' || p.m === 'crashed' ? '' : ' ' + (h100 < 10 ? '00' : h100 < 100 ? '0' : '') + h100;
-        var status = p.m === 'approach' ? 'RWY ' + p.r : p.m === 'landed' ? 'LANDED' : p.m === 'crashed' ? 'CRASH' : !p.p ? 'NO PILOT' : '';
+        var alt = p.a <= 0 ? '' : ' ' + (h100 < 10 ? '00' : h100 < 100 ? '0' : '') + h100;
+        var status = p.m === 'crashed' ? 'CRASH'
+          : p.k === 'ai' ? (p.m === 'final' ? 'AI ARR ' + p.r : p.m === 'takeoff' || p.m === 'climb' ? 'AI DEP ' + p.r : p.m === 'taxi' ? 'AI TAXI' : 'AI')
+          : p.m === 'approach' ? 'RWY ' + p.r : p.m === 'rollout' ? 'LANDED' : p.m === 'taxi' || p.m === 'parked' ? 'TO GATE' : !p.p ? 'NO PILOT' : !p.g ? '' : 'GEAR DN';
         ctx.font = 'bold ' + (ui * 14) + 'px system-ui, sans-serif';
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
         var text = p.f + alt;
@@ -278,14 +283,27 @@ var AirportMap = (function () {
     }
 
     // Draws everything. view defaults to the whole airport, fitted to the canvas.
-    function draw(airport, planes, view) {
+    // opts: { ui: label scale, highlight: plane id to ring }.
+    function draw(airport, planes, view, opts) {
+      opts = opts || {};
       if (!view) {
         var scale = Math.min(canvas.width / airport.w, canvas.height / airport.h);
         view = { cx: airport.w / 2, cy: airport.h / 2, scale: scale };
       }
-      var ui = canvas.width / 1600; // label and icon scale
+      var ui = opts.ui || canvas.width / 1600; // label and icon scale
       drawAirport(airport, view, ui);
       drawPlanes(planes || [], view, ui, Date.now());
+      if (opts.highlight) {
+        var hp = (planes || []).filter(function (p) { return p.id === opts.highlight; })[0];
+        if (hp) {
+          var c = toScreen(view, hp.x, hp.y);
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = Math.max(2, ui * 3);
+          ctx.beginPath();
+          ctx.arc(c[0], c[1], ui * 40, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
     }
 
     return { draw: draw };
@@ -318,5 +336,5 @@ var AirportMap = (function () {
     };
   }
 
-  return { create: create, interpolator: interpolator, COLORS: COLORS };
+  return { create: create, interpolator: interpolator, groundTexture: groundTexture, COLORS: COLORS };
 })();

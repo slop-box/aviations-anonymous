@@ -19,6 +19,7 @@
     if (!me) return;
 
     if (inLobby) {
+      document.body.classList.remove('flying');
       $('#me').textContent = me.name;
       $('#lobby-note').textContent = s.phase === 'lobby' ? 'pick your team' : 'a session is on: pick a team to jump in';
       ['pilot', 'controller'].forEach(function (team) {
@@ -38,6 +39,7 @@
     $('#clock').textContent = Game.clock(s.elapsed);
     $('#role-pilot').hidden = me.team !== 'pilot';
     $('#role-controller').hidden = me.team !== 'controller';
+    if (me.team !== 'pilot') document.body.classList.remove('flying');
   }
 
   function join(name) {
@@ -72,16 +74,53 @@
   var savedName = Game.store.get('name');
   if (savedName) { $('#name').value = savedName; join(savedName).catch(function () {}); }
 
-  // Each frame carries every plane; the cockpit shows this pilot's own.
+  function myTeam() {
+    var me = latest && myId && latest.players.filter(function (p) { return p.id === myId; })[0];
+    return me ? me.team : null;
+  }
+
+  // Each frame carries every plane: pilots fly their own, controllers look any of them up.
   function onFrame(f) {
     if (!latest || latest.phase !== 'playing' || !myId) return;
-    var mine = f.planes.filter(function (p) { return p.p === myId; })[0] || null;
-    Cockpit.update(mine);
+    if (myTeam() === 'pilot') {
+      var mine = f.planes.filter(function (p) { return p.p === myId; })[0] || null;
+      Cockpit.update(mine, f.planes, latest.airport);
+    } else {
+      Tower.frame(f.planes);
+    }
+  }
+
+  // A crash freezes the game: say what happened and send everyone's eyes to the TV.
+  var TITLES = { midair: 'MID-AIR COLLISION', runway: 'RUNWAY COLLISION', ground: 'GROUND COLLISION' };
+  var crashTimer = null;
+  function onCrash(c) {
+    var first = c.crashes[0];
+    $('#crash-type').textContent = TITLES[first.type] || 'CRASH';
+    $('#crash-text').textContent = c.crashes.map(function (x) { return x.text; }).join(' · ');
+    var mine = c.crashes.some(function (x) { return x.pilots.indexOf(myId) >= 0; });
+    $('#crash-you').textContent = mine ? 'That was you!' : '';
+    $('#crash').className = 'crash-screen ' + first.type;
+    $('#crash').hidden = false;
+    var until = Date.now() + c.seconds * 1000;
+    clearInterval(crashTimer);
+    function tickDown() {
+      var left = Math.ceil((until - Date.now()) / 1000);
+      $('#crash-left').textContent = 'back in ' + Math.max(0, left);
+      if (left <= 0) { clearInterval(crashTimer); $('#crash').hidden = true; }
+    }
+    tickDown();
+    crashTimer = setInterval(tickDown, 250);
   }
 
   var conn = Game.connect('?key=' + encodeURIComponent(key), {
-    state: function (s) { latest = s; render(); },
+    state: function (s) {
+      latest = s;
+      render();
+      if (s.phase === 'playing' && myTeam() === 'controller') Tower.update(s);
+      if (!s.paused) $('#crash').hidden = true;
+    },
     frame: onFrame,
+    crash: onCrash,
     connection: function (up) { $('#offline').hidden = up; },
   });
   Cockpit.init(conn.send, key);

@@ -18,6 +18,7 @@ const QR = require('./qr');
 const ws = require('./lib/ws');
 const { AIRPORTS, airportView } = require('./lib/airports');
 const { createSim } = require('./lib/sim');
+const PAUSE_SECONDS = 6.5; // how long the game freezes for a crash replay
 
 const PORT = Number(process.env.PORT) || 3000;
 // Optional: force the join address shown on the TV. By default the TV uses the address it opened.
@@ -35,12 +36,17 @@ const TEAMS = ['pilot', 'controller'];
 const TICK_MS = 50; // the simulation runs 20 times a second while a session is on
 // Speeds the simulation up for tests (SIM_SPEED=5 runs five times faster). Leave unset to play.
 const SIM_SPEED = Number(process.env.SIM_SPEED) || 1;
+// Delays the first AI flight (seconds), so tests can land without AI traffic in the way.
+const AI_START = Number(process.env.SIM_AI_START) || 20;
 
 const state = {
   phase: 'lobby',     // 'lobby' or 'playing'
   players: new Map(), // public id -> { name, team: 'pilot' | 'controller' | null, streams }
   airport: AIRPORTS.small,
   sim: null,          // the flight simulation while a session is on
+  pauseLeft: 0,       // seconds left of a crash-replay pause
+  crash: null,        // the crash being replayed, for phones that connect mid-pause
+  flightsKey: '',     // which flights the last state message listed
   startedAt: null,    // Date.now() when the session started
   elapsed: 0,         // whole seconds since the session started, shown on the TV
 };
@@ -77,6 +83,9 @@ function view() {
     problem: state.phase === 'lobby' ? startProblem() : null,
     elapsed: state.elapsed,
     airport: state.sim ? airportView(state.airport) : null,
+    flights: state.sim ? state.sim.flights() : [],
+    schedule: state.sim ? state.sim.schedule() : [],
+    paused: state.pauseLeft > 0,
     publicUrl: PUBLIC_URL || null,
   };
 }
@@ -117,7 +126,9 @@ function handleAction(a) {
       const problem = startProblem();
       if (problem) throw new Error(problem);
       state.phase = 'playing';
-      state.sim = createSim(state.airport);
+      state.sim = createSim(state.airport, { aiStart: AI_START });
+      state.pauseLeft = 0;
+      state.crash = null;
       state.startedAt = Date.now();
       state.elapsed = 0;
       return {};
@@ -129,9 +140,16 @@ function handleAction(a) {
       sendFrame();
       return out;
     }
+    case 'abort': { // a pilot gives up their plane and gets another
+      playerFor(key);
+      if (!state.sim) throw new Error('No session on');
+      return state.sim.abort(publicId(key));
+    }
     case 'end': // from the TV: back to the lobby, teams kept
       state.phase = 'lobby';
       state.sim = null;
+      state.pauseLeft = 0;
+      state.crash = null;
       state.startedAt = null;
       state.elapsed = 0;
       return {};
@@ -145,13 +163,31 @@ function pilotIds() {
   return [...state.players].filter(([, p]) => p.team === 'pilot').map(([id]) => id);
 }
 
-// The simulation loop: move the planes, send everyone their positions, and keep the session clock.
+// The simulation loop: move the planes and send everyone their positions. A crash freezes
+// everything while the TV replays it in slow motion.
 function tick() {
   if (state.phase !== 'playing') return;
-  state.sim.tick((TICK_MS / 1000) * SIM_SPEED, pilotIds());
+  const dt = (TICK_MS / 1000) * SIM_SPEED;
+  if (state.pauseLeft > 0) {
+    state.pauseLeft -= dt;
+    if (state.pauseLeft <= 0) { state.pauseLeft = 0; state.crash = null; broadcast(); }
+    return;
+  }
+  const out = state.sim.tick(dt, pilotIds());
   sendFrame();
-  const elapsed = Math.floor((Date.now() - state.startedAt) / 1000);
-  if (elapsed !== state.elapsed) {
+  if (out.crashes.length) {
+    state.pauseLeft = PAUSE_SECONDS;
+    state.crash = { crashes: out.crashes, frames: state.sim.replay(), seconds: PAUSE_SECONDS / SIM_SPEED };
+    const msg = JSON.stringify(Object.assign({ t: 'crash' }, state.crash));
+    for (const c of conns) c.conn.send(msg);
+    broadcast();
+    return;
+  }
+  // Tell everyone when planes come or go (controllers' flight lists), or the clock moves on.
+  const flightsKey = state.sim.flights().map((f) => f.id).join(',');
+  const elapsed = Math.floor(state.sim.time);
+  if (flightsKey !== state.flightsKey || elapsed !== state.elapsed) {
+    state.flightsKey = flightsKey;
     state.elapsed = elapsed;
     broadcast();
   }
@@ -181,6 +217,8 @@ function onConnection(conn, url) {
   const p = playerId && state.players.get(playerId);
   if (p) p.streams++;
   broadcast();
+  // A phone that reconnects mid-pause still gets told about the crash.
+  if (state.crash) conn.send(JSON.stringify(Object.assign({ t: 'crash' }, state.crash)));
   conn.on('message', (text) => {
     let m;
     try { m = JSON.parse(text); } catch (e) { return; }

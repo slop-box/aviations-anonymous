@@ -44,6 +44,7 @@
       $('#problem').className = 'problem' + (s.problem ? '' : ' ready');
       $('#start').disabled = !!s.problem;
     } else {
+      if (!s.paused && replay) { replay = null; $('#replay').hidden = true; }
       $('#clock').textContent = Game.clock(s.elapsed);
       $('#airport-name').textContent = s.airport ? s.airport.name : '';
       resize();
@@ -59,7 +60,10 @@
   window.addEventListener('resize', resize);
 
   function loop() {
-    if (latest && latest.phase === 'playing' && latest.airport) map.draw(latest.airport, planes.planes());
+    if (latest && latest.phase === 'playing' && latest.airport) {
+      if (replay) drawReplay();
+      else map.draw(latest.airport, planes.planes());
+    }
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
@@ -67,9 +71,64 @@
   function onFrame(f) {
     planes.push(f.planes);
     lastFrame = f.planes;
-    var flying = lastFrame.filter(function (p) { return p.m === 'holding' || p.m === 'manual' || p.m === 'approach'; });
-    var waiting = flying.filter(function (p) { return !p.p; }).length;
-    $('#traffic').textContent = flying.length + ' in the air' + (waiting ? ' · ' + waiting + ' waiting for a pilot' : '');
+    var flying = lastFrame.filter(function (p) { return p.a > 0 && p.m !== 'crashed'; });
+    var waiting = lastFrame.filter(function (p) { return p.k === 'p' && p.m === 'holding' && !p.p; }).length;
+    var ai = lastFrame.filter(function (p) { return p.k === 'ai'; }).length;
+    $('#traffic').textContent = flying.length + ' in the air · ' + ai + ' AI' + (waiting ? ' · ' + waiting + ' waiting for a pilot' : '');
+  }
+
+  // ---------- crash replays ----------
+
+  // The game is frozen while this plays: the last few seconds before the crash, slowed down,
+  // from a camera chasing the first plane involved, ending in the fireball.
+  var TITLES = { midair: 'MID-AIR COLLISION', runway: 'RUNWAY COLLISION', ground: 'GROUND COLLISION' };
+  var replay = null;   // { frames, started, seconds, focus, crash }
+  var replayView = null;
+
+  function onCrash(c) {
+    if (!c.frames || !c.frames.length) return;
+    var first = c.crashes[0];
+    $('#replay-title').textContent = TITLES[first.type] || 'CRASH';
+    $('#replay-text').textContent = c.crashes.map(function (x) { return x.text; }).join(' · ');
+    $('#replay').hidden = false;
+    replay = { frames: c.frames, started: Date.now(), seconds: c.seconds, focus: first.planes[0], crash: first };
+  }
+
+  // Plane positions at a moment in the recording, blended between the two nearest frames.
+  function planesAt(frames, time) {
+    var i = 0;
+    while (i < frames.length - 2 && frames[i + 1].time < time) i++;
+    var a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+    var t = b.time > a.time ? Math.max(0, Math.min(1, (time - a.time) / (b.time - a.time))) : 1;
+    var byId = {};
+    a.planes.forEach(function (p) { byId[p.id] = p; });
+    return b.planes.map(function (p) {
+      var q = byId[p.id];
+      if (!q) return p;
+      var o = {};
+      for (var k in p) o[k] = p[k];
+      o.x = q.x + (p.x - q.x) * t; o.y = q.y + (p.y - q.y) * t; o.a = q.a + (p.a - q.a) * t;
+      o.h = Game.lerpHeading(q.h, p.h, t);
+      return o;
+    });
+  }
+
+  function drawReplay() {
+    if (!replayView) replayView = Scene3D.create($('#replay-3d'), { pixelHeight: 240, fov: 55 });
+    var frames = replay.frames;
+    var span = frames[frames.length - 1].time - frames[0].time;
+    var elapsed = (Date.now() - replay.started) / 1000;
+    var playFor = replay.seconds * 0.7; // the lead-up plays slowly, then the fireball holds
+    var k = Math.min(1, elapsed / playFor);
+    var now = frames[0].time + span * k;
+    var planes = planesAt(frames, now);
+    var focus = planes.filter(function (p) { return p.id === replay.focus; })[0] || planes[0];
+    replayView.setPlanes(planes, null);
+    if (focus) replayView.chaseView(focus, elapsed * 0.25);
+    var boom = k < 1 ? 0 : Math.min(1, (elapsed - playFor) / 0.4);
+    var c = replay.crash;
+    replayView.showExplosion(c.x, c.alt, c.y, boom * (60 + 20 * Math.sin(Date.now() / 70)));
+    replayView.render(latest.airport);
   }
 
   function start() { Game.act('start').catch(function () {}); }
@@ -86,6 +145,7 @@
   Game.connect('', {
     state: render,
     frame: onFrame,
+    crash: onCrash,
     connection: function (up) { $('#offline').hidden = up; },
   });
 })();

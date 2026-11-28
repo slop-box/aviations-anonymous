@@ -43,11 +43,19 @@
     <span id="clock" class="clock">0:00</span>
   </div>
   <button id="end" class="btn end-btn" type="button">End session</button>
+  <div id="replay" class="replay" hidden>
+    <canvas id="replay-3d"></canvas>
+    <p id="replay-title" class="replay-title"></p>
+    <p id="replay-text" class="replay-text"></p>
+    <p class="replay-slomo">SLOW MOTION REPLAY</p>
+  </div>
 </main>
 
 <p id="offline" class="offline" hidden>Reconnecting…</p>
 <script src="/common.js"></script>
 <script src="/map.js"></script>
+<script src="/vendor/three.min.js"></script>
+<script src="/scene3d.js"></script>
 <script src="/tv-remote.js"></script>
 <script src="/tv.js"></script>
 </body>

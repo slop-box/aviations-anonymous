@@ -1,91 +1,101 @@
-// The pilot's cockpit: instruments, the runway box, the joystick and the throttle.
-// Cockpit.init(send, key) wires it up; Cockpit.update(plane) is called with the pilot's own plane
-// from every frame (or null when they have none).
+// The pilot's cockpit, held sideways: a live 3D view out of the windshield with a heads-up display,
+// and a deck with the throttle, gear, runway box and abort on the left and the joystick on the right.
+//
+// Cockpit.init(send, key) wires it up. Cockpit.update(plane, planes, airport) is called with every
+// frame: the pilot's own plane (or null), every plane, and the airport.
 var Cockpit = (function () {
   'use strict';
   var $ = Game.$;
   var send = null, key = null;
-  var plane = null;
+  var plane = null, airport = null;
   var stick = { x: 0, y: 0, active: false };
-  var throttle = 0.4, throttleActive = false, throttleDirty = false;
-  var lastAlt = null, lastAltAt = 0, vs = 0;
+  var throttle = 0.4, throttleActive = false, dirty = false;
+  var gear = false, gearDirty = 0;
+  var view = null;
+  var interp = AirportMap.interpolator();
+  var abortArmed = 0;
 
-  var TYPES = { light: 'Light prop', medium: 'Medium jet', heavy: 'Heavy jet' };
+  var TYPES = { light: 'LIGHT PROP', medium: 'MEDIUM JET', heavy: 'HEAVY JET' };
 
   function statusText(p) {
     switch (p.m) {
-      case 'holding': return 'HOLDING · Call out ' + p.f + ' to the tower';
-      case 'manual': return 'FLYING · Ask the tower for a runway';
-      case 'approach': return 'FINAL APPROACH · RWY ' + p.r + ' · Line up and touch down';
-      case 'landed': return 'LANDED! A new plane is on its way';
-      case 'crashed': return 'CRASHED. A new plane is on its way';
+      case 'holding': return 'HOLDING · CALL OUT ' + p.f + ' TO THE TOWER';
+      case 'manual': return 'ASK THE TOWER FOR A RUNWAY';
+      case 'approach': return 'FINAL RWY ' + p.r + (p.g ? ' · TOUCH DOWN GENTLY' : ' · GEAR IS UP!');
       default: return '';
     }
   }
 
-  // ---------- instruments ----------
+  // ---------- heads-up display ----------
 
   function drawHeadingTape(hdg) {
     var c = $('#ck-hdg'), g = c.getContext('2d');
-    var w = c.width, h = c.height, pxPerDeg = 3;
+    var w = c.width, h = c.height, pxPerDeg = 2.4;
     g.clearRect(0, 0, w, h);
-    g.fillStyle = '#05080e';
-    g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#7cf3ff';
-    g.fillStyle = '#7cf3ff';
-    g.font = 'bold 14px ui-monospace, Menlo, Consolas, monospace';
+    g.strokeStyle = '#7dff9a';
+    g.fillStyle = '#7dff9a';
+    g.font = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
     g.textAlign = 'center';
     g.textBaseline = 'top';
     var names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
-    var start = Math.floor((hdg - 60) / 5) * 5;
-    for (var d = start; d <= hdg + 60; d += 5) {
+    var start = Math.floor((hdg - 50) / 5) * 5;
+    for (var d = start; d <= hdg + 50; d += 5) {
       var x = w / 2 + (d - hdg) * pxPerDeg;
       var deg = ((d % 360) + 360) % 360;
       var major = deg % 30 === 0;
       g.lineWidth = major ? 2 : 1;
       g.beginPath();
       g.moveTo(Math.round(x) + 0.5, h);
-      g.lineTo(Math.round(x) + 0.5, h - (major ? 14 : 7));
+      g.lineTo(Math.round(x) + 0.5, h - (major ? 10 : 5));
       g.stroke();
-      if (major) g.fillText(names[deg] || String(deg / 10), x, 4);
+      if (major) g.fillText(names[deg] || String(deg / 10), x, 1);
     }
-    // The plane's own heading, marked in amber.
-    g.fillStyle = '#ffb627';
+    g.fillStyle = '#ffd166';
     g.beginPath();
-    g.moveTo(w / 2 - 7, h); g.lineTo(w / 2 + 7, h); g.lineTo(w / 2, h - 12);
+    g.moveTo(w / 2 - 5, h); g.lineTo(w / 2 + 5, h); g.lineTo(w / 2, h - 9);
     g.fill();
   }
 
-  function pad3(n) { n = Math.round(n) % 360; return (n < 10 ? '00' : n < 100 ? '0' : '') + n; }
-
-  function update(p) {
+  function update(p, planes, ap) {
     var had = !!plane;
     plane = p;
+    airport = ap;
+    if (planes) interp.push(planes);
     $('#no-plane').hidden = !!p;
     $('#cockpit').hidden = !p;
-    if (!p) { lastAlt = null; return; }
+    document.body.classList.toggle('flying', !!p);
+    if (!p) return;
     if (!had || $('#ck-flight').textContent !== p.f) {
       $('#ck-msg').textContent = '';
       $('#rwy').value = '';
+      gearDirty = 0;
     }
     $('#ck-flight').textContent = p.f;
     $('#ck-type').textContent = TYPES[p.s] || '';
     $('#ck-status').textContent = statusText(p);
-    $('#cockpit').className = 'cockpit mode-' + p.m;
     $('#g-alt').textContent = Math.round(p.a);
     $('#g-spd').textContent = p.v;
-    $('#g-hdg').textContent = pad3(p.h);
-
-    // Vertical speed from the change in altitude, smoothed.
-    var now = Date.now();
-    if (lastAlt !== null && now > lastAltAt) vs = vs * 0.7 + 0.3 * ((p.a - lastAlt) / ((now - lastAltAt) / 1000));
-    lastAlt = p.a; lastAltAt = now;
-    $('#g-vs').textContent = vs > 20 ? '▲' : vs < -20 ? '▼' : '';
-
-    // Follow the server's throttle (it changes when a runway is set) unless the pilot is holding it.
-    if (!throttleActive && !throttleDirty && typeof p.t === 'number') setThrottle(p.t, false);
+    $('#g-vs').textContent = p.c > 10 ? '▲' : p.c < -10 ? '▼' : '';
+    // Follow the plane's gear and throttle unless the pilot just moved them.
+    if (Date.now() > gearDirty) setGear(!!p.g, false);
+    if (!throttleActive && !dirty && typeof p.t === 'number') setThrottle(p.t, false);
+    $('#cockpit').className = 'cockpit mode-' + p.m;
     drawHeadingTape(p.h);
   }
+
+  // The windshield, redrawn every animation frame with smooth movement between server frames.
+  function loop() {
+    if (plane && airport && window.THREE) {
+      if (!view) view = Scene3D.create($('#ck-3d'), { pixelHeight: 150, fov: 62 });
+      var all = interp.planes();
+      var mine = all.filter(function (q) { return q.id === plane.id; })[0] || plane;
+      view.setPlanes(all, mine.id);
+      view.cockpitView(mine);
+      view.render(airport);
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
 
   // ---------- controls ----------
 
@@ -93,12 +103,20 @@ var Cockpit = (function () {
     throttle = Math.max(0, Math.min(1, v));
     $('#thr-handle').style.bottom = (throttle * 100) + '%';
     $('#thr-fill').style.height = (throttle * 100) + '%';
-    if (fromUser) throttleDirty = true;
+    if (fromUser) dirty = true;
+  }
+
+  function setGear(down, fromUser) {
+    gear = down;
+    $('#gear').className = 'gear-lever ' + (down ? 'down' : 'up');
+    $('#gear-text').textContent = down ? 'GEAR DOWN' : 'GEAR UP';
+    $('#hud-gear').textContent = down ? 'GEAR DN' : 'GEAR UP';
+    $('#hud-gear').className = 'hud-gear' + (down ? ' down' : '');
+    if (fromUser) { dirty = true; gearDirty = Date.now() + 1000; }
   }
 
   function moveKnob() {
-    var el = $('#stick');
-    var r = el.clientWidth * 0.3;
+    var r = $('#stick').clientWidth * 0.3;
     $('#knob').style.transform = 'translate(' + (stick.x * r) + 'px,' + (-stick.y * r) + 'px)';
   }
 
@@ -119,7 +137,7 @@ var Cockpit = (function () {
     }
     el.addEventListener('pointerdown', function (e) {
       pointerId = e.pointerId;
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
       stick.active = true;
       el.className = 'stick active';
       at(e);
@@ -148,7 +166,7 @@ var Cockpit = (function () {
     }
     el.addEventListener('pointerdown', function (e) {
       pointerId = e.pointerId;
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
       throttleActive = true;
       at(e);
     });
@@ -165,27 +183,57 @@ var Cockpit = (function () {
 
   function sendInput() {
     if (!send || !plane) return;
-    send({ t: 'input', turn: stick.x, pitch: stick.y, throttle: throttle });
-    throttleDirty = false;
+    send({ t: 'input', turn: stick.x, pitch: stick.y, throttle: throttle, gear: gear });
+    dirty = false;
   }
 
   // While the stick or throttle is held, send 20 times a second (the server recentres a stick it
   // hasn't heard from in a second, in case the phone drops out).
-  setInterval(function () { if (stick.active || throttleActive || throttleDirty) sendInput(); }, 50);
+  setInterval(function () { if (stick.active || throttleActive || dirty) sendInput(); }, 50);
 
-  function bindRunway() {
+  function message(text, isError) {
+    $('#ck-msg').className = 'ck-msg' + (isError ? ' error' : '');
+    $('#ck-msg').textContent = text;
+  }
+
+  function bindDeck() {
+    $('#gear').addEventListener('click', function () { setGear(!gear, true); sendInput(); });
     $('#rwy-form').addEventListener('submit', function (e) {
       e.preventDefault();
-      var text = $('#rwy').value;
-      $('#ck-msg').className = 'ck-msg';
-      $('#ck-msg').textContent = '';
-      Game.act('runway', { key: key, runway: text }).then(function (out) {
-        $('#ck-msg').textContent = 'Cleared to land, runway ' + out.runway;
+      message('');
+      Game.act('runway', { key: key, runway: $('#rwy').value }).then(function (out) {
+        message('Cleared to land ' + out.runway);
         $('#rwy').blur();
-      }).catch(function (err) {
-        $('#ck-msg').className = 'ck-msg error';
-        $('#ck-msg').textContent = err.message;
-      });
+      }).catch(function (err) { message(err.message, true); });
+    });
+    // Abort needs two taps, so a stray thumb doesn't throw the plane away.
+    $('#abort').addEventListener('click', function () {
+      if (Date.now() > abortArmed) {
+        abortArmed = Date.now() + 2500;
+        $('#abort').textContent = 'TAP AGAIN';
+        setTimeout(function () { $('#abort').textContent = 'ABORT'; }, 2500);
+        return;
+      }
+      abortArmed = 0;
+      $('#abort').textContent = 'ABORT';
+      Game.act('abort', { key: key }).then(function (out) {
+        message('Aborted ' + out.flight + '. New plane coming.', true);
+      }).catch(function (err) { message(err.message, true); });
+    });
+    // The first touch in the cockpit asks for full screen, sideways, where the browser allows it.
+    document.addEventListener('pointerdown', function goFull() {
+      if (!plane) return;
+      document.removeEventListener('pointerdown', goFull);
+      var el = document.documentElement;
+      var req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) {
+        try {
+          var p = req.call(el);
+          if (p && p.then) p.then(function () {
+            if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+          }).catch(function () {});
+        } catch (err) { /* fine */ }
+      }
     });
   }
 
@@ -194,8 +242,9 @@ var Cockpit = (function () {
     key = playerKey;
     bindStick();
     bindThrottle();
-    bindRunway();
+    bindDeck();
     setThrottle(throttle, false);
+    setGear(false, false);
   }
 
   return { init: init, update: update };
