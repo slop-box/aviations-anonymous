@@ -24,7 +24,7 @@ There's nothing to install: the game has no dependencies. Run `npm test` before 
 - Game rules and state: `server.js`, in the section marked "game state"
 - Phone: `public/index.html` and `public/phone.js`
 - TV: `public/tv.html` and `public/tv.js`. Keep `public/tv-remote.js` as it is: it handles full screen and the remote's Back button.
-- Test: `test.js`
+- Tests: `test.js` plays a session against the server; `test-landing.js` flies scripted approaches to check landings are a skill
 
 ## On Slop Box
 

@@ -42,6 +42,7 @@ function watch(query = '') {
     if (m.t === 'state') w.latest = m;
     if (m.t === 'frame') w.planes = m.planes;
     if (m.t === 'crash') w.crash = m;
+    if (m.t === 'touchdown') w.touchdown = m;
   };
   return w;
 }
@@ -53,7 +54,7 @@ async function until(fn, what, ms = 2500) {
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: Object.assign({}, process.env, { PORT: String(PORT), SIM_SPEED: '5', SIM_AI_START: '70' }), // 5x faster flying, AI traffic from 70 s
+    env: Object.assign({}, process.env, { PORT: String(PORT), SIM_SPEED: '5', SIM_AI_START: '70', SIM_CALM: '1' }), // 5x faster flying, AI traffic from 70 s, no crosswind
     stdio: 'ignore',
   });
   const watchers = [];
@@ -175,14 +176,18 @@ async function main() {
     await until(() => tv.latest.paused, 'the game to pause');
     await until(() => !tv.latest.paused, 'the game to carry on', 4000);
 
-    // Bob lands on 09R properly: gear down, level until over the runway, then gently down.
+    // Bob lands on 09R: gear down, down the glide slope without a flare, so a hard landing.
     await act('runway', { key: keys[1], runway: '9r' });
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).r === '09R', 'Bob on approach to 09R');
     const bobPlane = planeOf(ids[1]);
-    await hold(phones[1], { turn: 0, pitch: 0, gear: true }, 200);
-    await until(() => planeOf(ids[1]) && planeOf(ids[1]).x > 2300, 'Bob over the runway', 6000);
-    await holdUntil(phones[1], { turn: 0, pitch: -0.3, gear: true }, () => tv.planes.some((q) => q.id === bobPlane.id && q.a === 0), 15000);
+    await holdUntil(phones[1], { turn: 0, pitch: -0.33, gear: true }, () => tv.planes.some((q) => q.id === bobPlane.id && q.a === 0), 15000);
     await until(() => tv.planes.some((q) => q.id === bobPlane.id && (q.m === 'rollout' || q.m === 'taxi')), 'Bob to land');
+    await until(() => phones[1].touchdown, 'Bob to hear how it went');
+    assert.equal(phones[1].touchdown.flight, bobPlane.f);
+    assert.equal(phones[1].touchdown.grade, 'hard', 'no flare is a hard landing');
+    assert.deepEqual(phones[1].touchdown.why, ['too steep']);
+    // Closing the throttle brakes; the plane rolls out, then taxis itself in.
+    await holdUntil(phones[1], { throttle: 0 }, () => tv.planes.some((q) => q.id === bobPlane.id && q.m === 'taxi'), 8000);
 
     // Ann's next plane forgets the gear: a belly landing is a runway collision.
     await until(() => planeOf(ids[0]) && planeOf(ids[0]).id !== annPlane.id, 'Ann gets a new plane', 4000);
@@ -199,6 +204,7 @@ async function main() {
     // Bob gets a new plane after landing, and can abort it for another.
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bobPlane.id, 'Bob gets a new plane', 4000);
     const bob2 = planeOf(ids[1]);
+    assert.ok(tv.latest.airport.approach.slope > 0, 'phones get the glide slope for the needles');
     assert.equal((await act('abort', { key: keys[1] })).flight, bob2.f);
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bob2.id, 'Bob gets another plane after aborting', 4000);
 

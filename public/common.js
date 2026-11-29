@@ -37,6 +37,7 @@ var Game = (function () {
         if (m.t === 'state' && handlers.state) handlers.state(m);
         else if (m.t === 'frame' && handlers.frame) handlers.frame(m);
         else if (m.t === 'crash' && handlers.crash) handlers.crash(m);
+        else if (m.t === 'touchdown' && handlers.touchdown) handlers.touchdown(m);
       };
       sock.onclose = function () {
         if (handlers.connection) handlers.connection(false);

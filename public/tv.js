@@ -77,6 +77,20 @@
     $('#traffic').textContent = flying.length + ' in the air · ' + ai + ' AI' + (waiting ? ' · ' + waiting + ' waiting for a pilot' : '');
   }
 
+  // ---------- touchdowns ----------
+
+  // Each landing gets a short call-out across the map, so the room hears about the good ones too.
+  var calloutTimer = null;
+  function onTouchdown(td) {
+    var el = $('#callout');
+    el.textContent = td.flight + (td.grade === 'good' ? ' GREASED IT on ' : ' HARD LANDING on ') + td.runway +
+      (td.grade === 'good' ? '' : ' · ' + td.why.join(', '));
+    el.className = 'callout ' + td.grade;
+    el.hidden = false;
+    clearTimeout(calloutTimer);
+    calloutTimer = setTimeout(function () { el.hidden = true; }, 3500);
+  }
+
   // ---------- crash replays ----------
 
   // The game is frozen while this plays: the last few seconds before the crash, slowed down,
@@ -146,6 +160,7 @@
     state: render,
     frame: onFrame,
     crash: onCrash,
+    touchdown: onTouchdown,
     connection: function (up) { $('#offline').hidden = up; },
   });
 })();

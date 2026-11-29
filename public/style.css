@@ -150,7 +150,31 @@ body.flying .session-line { display: none; }
 .hud-gear { padding: 1px 6px; border: 2px solid #ff6b6b; color: #ff6b6b; font-size: 12px; margin-right: 10px; }
 .hud-gear.down { border-color: #7dff9a; color: #7dff9a; }
 .hud-status { flex: 1 1 auto; text-align: center; font-size: 12px; }
-.mode-approach .hud-status { color: #ffd166; }
+.mode-approach .hud-status, .mode-rollout .hud-status { color: #ffd166; }
+/* Landing aids: glide slope and centreline needles, distance and sink, drawn on one canvas. */
+.hud-ils { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+.hud-call {
+  position: absolute; top: 22%; left: 0; right: 0; margin: 0; text-align: center;
+  font-size: 22px; letter-spacing: 0.08em; color: #ffd166;
+}
+.hud-call.red { color: #ff5a5a; animation: hud-blink 0.4s steps(2) infinite; }
+@keyframes hud-blink { 50% { opacity: 0.25; } }
+.ck-land {
+  position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); margin: 0;
+  padding: 6px 18px; text-align: center; background: rgba(0, 0, 0, 0.55); border: 3px solid currentColor;
+}
+.ck-land b { display: block; font-size: 30px; letter-spacing: 0.06em; }
+.ck-land span { display: block; font-size: 12px; text-transform: uppercase; }
+.ck-land.good { color: #7dff9a; }
+.ck-land.hard { color: #ffb347; }
+/* TV: a call-out for every landing. */
+.callout {
+  position: absolute; top: 12%; left: 50%; transform: translateX(-50%); margin: 0; z-index: 4;
+  padding: 0.3em 1em; font-weight: 800; font-size: 1.1em; letter-spacing: 0.04em;
+  background: rgba(10, 14, 20, 0.85); border: 3px solid currentColor; border-radius: 6px; white-space: nowrap;
+}
+.callout.good { color: #3ddc97; }
+.callout.hard { color: #ffb347; }
 
 /* The deck under the windshield. */
 .ck-deck {

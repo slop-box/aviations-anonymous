@@ -21,7 +21,8 @@ var Cockpit = (function () {
     switch (p.m) {
       case 'holding': return 'HOLDING · CALL OUT ' + p.f + ' TO THE TOWER';
       case 'manual': return 'ASK THE TOWER FOR A RUNWAY';
-      case 'approach': return 'FINAL RWY ' + p.r + (p.g ? ' · TOUCH DOWN GENTLY' : ' · GEAR IS UP!');
+      case 'approach': return 'FINAL RWY ' + p.r + ' · FLY TO THE ◆';
+      case 'rollout': return p.t > 0.15 ? 'CLOSE THE THROTTLE TO BRAKE' : 'BRAKING';
       default: return '';
     }
   }
@@ -83,6 +84,116 @@ var Cockpit = (function () {
     drawHeadingTape(p.h);
   }
 
+  // ---------- landing aids ----------
+
+  // Where plane p is relative to the runway end it's landing on: metres past the threshold, metres
+  // right of the centreline, height above the glide slope, and metres to the touchdown point.
+  function approachTo(p) {
+    var ap = airport.approach;
+    var e = p.r && ap && airport.ends.filter(function (x) { return x.name === p.r; })[0];
+    if (!e) return null;
+    var h = Game.rad(e.heading);
+    var dx = p.x - e.x, dy = p.y - e.y;
+    var along = dx * Math.sin(h) - dy * Math.cos(h);
+    var across = dx * Math.cos(h) + dy * Math.sin(h);
+    return {
+      end: e, along: along, across: across,
+      above: p.a - Math.max(0, (ap.aim - along) * ap.slope),
+      toTouch: ap.aim - along, left: e.length - along,
+    };
+  }
+
+  // Two needles, fly-to style: the diamond shows where the glide slope (right) and the centreline
+  // (bottom) are, so steer and pitch toward it. Plus distance to touchdown and sink rate.
+  function drawIls(p) {
+    var c = $('#ck-ils');
+    var w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var g = c.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    var call = '', red = false;
+    var r = (p.m === 'approach' || p.m === 'rollout') ? approachTo(p) : null;
+    if (r && p.m === 'approach') {
+      var sink = -p.c, kt = p.v;
+      var lim = airport.approach.sink;
+      g.strokeStyle = g.fillStyle = '#7dff9a';
+      g.lineWidth = 2;
+      g.font = '800 11px ui-monospace, Menlo, Consolas, monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      // Glide slope: a vertical scale right of centre. Above the slope, the diamond sits low.
+      var gx = w * 0.72, gTop = h * 0.3, gH = h * 0.36;
+      var gs = Math.max(-1, Math.min(1, r.above / 120));
+      scale(g, gx, gTop, 0, gH);
+      diamond(g, gx, gTop + gH / 2 + gs * gH / 2, Math.abs(gs) < 0.25);
+      g.fillText('GLIDE', gx, gTop - 10);
+      // Centreline: a horizontal scale under the middle. Right of it, the diamond sits left.
+      var lx = w * 0.5, lY = h * 0.76, lW = w * 0.28;
+      var lc = Math.max(-1, Math.min(1, -r.across / 40));
+      scale(g, lx - lW / 2, lY, lW, 0);
+      diamond(g, lx + lc * lW / 2, lY, Math.abs(lc) < 0.25);
+      g.fillText('LINE', lx - lW / 2 - 22, lY);
+      // Distance to the touchdown point and the sink rate.
+      g.textAlign = 'left';
+      g.fillText('TD ' + (r.toTouch > 0 ? Math.round(r.toTouch / 10) * 10 + ' M' : 'NOW'), gx + 16, gTop + gH + 4);
+      g.fillStyle = sink > lim[1] ? '#ff5a5a' : sink > lim[0] ? '#ffd166' : '#7dff9a';
+      g.fillText('SINK ' + Math.max(0, Math.round(sink)), gx + 16, gTop + gH + 18);
+      // Spoken warnings, most urgent first.
+      if (!p.g) { call = 'GEAR!'; red = p.a < 300; }
+      else if (p.a < 200 && sink > lim[1]) { call = 'PULL UP'; red = true; }
+      else if (p.a < 60 && sink > lim[0]) call = 'FLARE ▲';
+      else if (r.above < -90 && r.toTouch > 250) call = 'TOO LOW';
+      else if (Math.abs(r.across) > 60 && r.toTouch < 500) call = 'LINE UP';
+      else if (kt > 145 && p.a < 300) call = 'TOO FAST · THROTTLE BACK';
+    } else if (r && p.m === 'rollout') {
+      if (p.t > 0.15) call = 'THROTTLE BACK!';
+      red = r.left < 350 && p.t > 0.15;
+      g.fillStyle = r.left < 350 ? '#ff5a5a' : '#7dff9a';
+      g.font = '800 13px ui-monospace, Menlo, Consolas, monospace';
+      g.textAlign = 'center';
+      g.fillText('RUNWAY LEFT ' + Math.max(0, Math.round(r.left / 10) * 10) + ' M', w / 2, h * 0.76);
+    }
+    var callEl = $('#hud-call');
+    if (callEl.textContent !== call) callEl.textContent = call;
+    callEl.className = 'hud-call' + (red ? ' red' : '');
+  }
+
+  function scale(g, x, y, dx, dy) {
+    g.beginPath();
+    g.moveTo(x, y); g.lineTo(x + dx, y + dy);
+    g.stroke();
+    for (var i = 0; i <= 4; i++) {
+      var px = x + (dx * i) / 4, py = y + (dy * i) / 4;
+      g.beginPath();
+      g.arc(px, py, i === 2 ? 4 : 2.5, 0, Math.PI * 2);
+      i === 2 ? g.stroke() : g.fill();
+    }
+  }
+
+  function diamond(g, x, y, onIt) {
+    g.save();
+    g.fillStyle = onIt ? '#7dff9a' : '#ff6bd6';
+    g.beginPath();
+    g.moveTo(x, y - 8); g.lineTo(x + 7, y); g.lineTo(x, y + 8); g.lineTo(x - 7, y);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+
+  // How the touchdown went, big in the middle for a few seconds. It stays up after the plane is
+  // handed over, so the pilot reads it while the next one arrives.
+  var landTimer = null;
+  var VERDICT = { good: 'GREASED IT!', hard: 'HARD LANDING' };
+  function touchdown(td) {
+    $('#ck-land-title').textContent = VERDICT[td.grade] || '';
+    $('#ck-land-why').textContent = td.why.length ? td.why.join(' · ') : td.sink + ' ft/s · ' + td.kt + ' kt';
+    $('#ck-land').className = 'ck-land ' + td.grade;
+    $('#ck-land').hidden = false;
+    clearTimeout(landTimer);
+    landTimer = setTimeout(function () { $('#ck-land').hidden = true; }, 3500);
+    if (navigator.vibrate) navigator.vibrate(td.grade === 'good' ? 60 : [120, 60, 120]);
+  }
+
   // The windshield, redrawn every animation frame with smooth movement between server frames.
   function loop() {
     if (plane && airport && window.THREE) {
@@ -92,6 +203,7 @@ var Cockpit = (function () {
       view.setPlanes(all, mine.id);
       view.cockpitView(mine);
       view.render(airport);
+      drawIls(mine);
     }
     requestAnimationFrame(loop);
   }
@@ -274,5 +386,5 @@ var Cockpit = (function () {
     setGear(false, false);
   }
 
-  return { init: init, update: update };
+  return { init: init, update: update, touchdown: touchdown };
 })();

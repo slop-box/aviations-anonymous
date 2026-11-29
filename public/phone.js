@@ -127,6 +127,7 @@
     },
     frame: onFrame,
     crash: onCrash,
+    touchdown: function (td) { if (td.pilot === myId) Cockpit.touchdown(td); },
     connection: function (up) { $('#offline').hidden = up; },
   });
   Cockpit.init(conn.send, key);

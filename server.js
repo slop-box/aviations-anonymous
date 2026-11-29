@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const QR = require('./qr');
 const ws = require('./lib/ws');
 const { AIRPORTS, airportView } = require('./lib/airports');
-const { createSim } = require('./lib/sim');
+const { createSim, APPROACH } = require('./lib/sim');
 const PAUSE_SECONDS = 6.5; // how long the game freezes for a crash replay
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -38,6 +38,8 @@ const TICK_MS = 50; // the simulation runs 20 times a second while a session is 
 const SIM_SPEED = Number(process.env.SIM_SPEED) || 1;
 // Delays the first AI flight (seconds), so tests can land without AI traffic in the way.
 const AI_START = Number(process.env.SIM_AI_START) || 20;
+// No crosswind or jitter on approach (SIM_CALM=1), so tests can land by script.
+const SIM_CALM = process.env.SIM_CALM === '1';
 
 const state = {
   phase: 'lobby',     // 'lobby' or 'playing'
@@ -82,7 +84,7 @@ function view() {
     players: [...state.players].map(([id, p]) => ({ id, name: p.name, team: p.team, connected: p.streams > 0 })),
     problem: state.phase === 'lobby' ? startProblem() : null,
     elapsed: state.elapsed,
-    airport: state.sim ? airportView(state.airport) : null,
+    airport: state.sim ? Object.assign(airportView(state.airport), { approach: APPROACH }) : null,
     flights: state.sim ? state.sim.flights() : [],
     schedule: state.sim ? state.sim.schedule() : [],
     paused: state.pauseLeft > 0,
@@ -126,7 +128,7 @@ function handleAction(a) {
       const problem = startProblem();
       if (problem) throw new Error(problem);
       state.phase = 'playing';
-      state.sim = createSim(state.airport, { aiStart: AI_START });
+      state.sim = createSim(state.airport, { aiStart: AI_START, calm: SIM_CALM });
       state.pauseLeft = 0;
       state.crash = null;
       state.startedAt = Date.now();
@@ -182,6 +184,11 @@ function tick() {
     return;
   }
   sendFrame();
+  // Every touchdown is announced: the pilot's phone shows how it went, the TV calls it out.
+  for (const td of out.touchdowns) {
+    const msg = JSON.stringify(Object.assign({ t: 'touchdown' }, td));
+    for (const c of conns) c.conn.send(msg);
+  }
   if (out.crashes.length) {
     state.pauseLeft = PAUSE_SECONDS;
     state.crash = { crashes: out.crashes, frames: state.sim.replay(), seconds: PAUSE_SECONDS / SIM_SPEED };
