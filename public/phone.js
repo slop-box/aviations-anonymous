@@ -12,11 +12,18 @@
   function render() {
     var s = latest;
     var me = s && myId && s.players.filter(function (p) { return p.id === myId; })[0];
-    var inLobby = !!me && (s.phase === 'lobby' || !me.team);
+    var over = !!me && s.phase === 'over';
+    var inLobby = !!me && !over && (s.phase === 'lobby' || !me.team);
     $('#join').hidden = !!me;
     $('#lobby').hidden = !inLobby;
-    $('#playing').hidden = !me || inLobby;
+    $('#over').hidden = !over;
+    $('#playing').hidden = !me || inLobby || over;
     if (!me) return;
+    if (over) {
+      document.body.classList.remove('flying');
+      renderOver(s, me);
+      return;
+    }
 
     if (inLobby) {
       document.body.classList.remove('flying');
@@ -32,15 +39,104 @@
       $('#problem').className = 'problem' + (lobby && !s.problem ? ' ready' : '');
       $('#start').hidden = !lobby;
       $('#start').disabled = !!s.problem;
+      document.querySelector('#lobby .length-pick').hidden = !lobby;
+      $('#airport-pick').hidden = !lobby;
+      showLength(s.minutes);
+      showAirport(s.airports, s.airportId);
       return;
     }
 
+    // The first time you play a role on this phone, the how-to comes up by itself.
+    // (Remembered in memory too: without storage, as in private browsing, it would come back every update.)
+    if (me.team && !howtoSeen[me.team] && !Game.store.get('howto-' + me.team)) {
+      howtoSeen[me.team] = true;
+      Game.store.set('howto-' + me.team, '1');
+      showHowto(me.team);
+    }
     $('#play-me').textContent = me.name;
-    $('#clock').textContent = Game.clock(s.elapsed);
+    $('#clock').textContent = Game.timeLeft(s) + ' left';
     $('#role-pilot').hidden = me.team !== 'pilot';
     $('#role-controller').hidden = me.team !== 'controller';
     if (me.team !== 'pilot') document.body.classList.remove('flying');
   }
+
+  // ---------- end screen: your score, and commending 2 others ----------
+
+  var myCommends = null; // what this phone last sent, so taps feel instant
+  function renderOver(s, me) {
+    Game.fillStats($('#over-stats'), s.stats);
+    var sc = s.scores || { players: [], team: 0 };
+    var mine = sc.players.filter(function (p) { return p.id === myId; })[0];
+    $('#my-score').textContent = mine ? mine.score : 0;
+    $('#my-team-total').textContent = sc.team;
+    var tb = $('#breakdown');
+    tb.textContent = '';
+    if (mine && s.points) {
+      Object.keys(s.points.values).forEach(function (k) {
+        var n = mine.counts[k];
+        if (!n) return;
+        var tr = document.createElement('tr');
+        [s.points.labels[k], '× ' + n, Game.signed(n * s.points.values[k])].forEach(function (v, i) {
+          var td = document.createElement('td');
+          td.textContent = v;
+          if (i === 2) td.className = n * s.points.values[k] < 0 ? 'neg' : 'pos';
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      });
+    }
+    if (!tb.children.length) {
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.textContent = me.team ? 'Nothing scored this time.' : 'You joined too late to score.';
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    }
+    // Commending: tap up to 2 of the other players.
+    var chosen = myCommends || ((s.commends && s.commends[myId]) || []);
+    var list = $('#commend-list');
+    list.textContent = '';
+    var canCommend = !!me.team;
+    $('.commend-h').hidden = !canCommend;
+    sc.players.forEach(function (p) {
+      if (p.id === myId || !canCommend) return;
+      var b = document.createElement('button');
+      b.type = 'button';
+      var on = chosen.indexOf(p.id) >= 0;
+      b.className = 'commend ' + p.team + (on ? ' chosen' : '');
+      b.textContent = (on ? '★ ' : '☆ ') + p.name;
+      b.addEventListener('click', function () { toggleCommend(p.id, chosen); });
+      list.appendChild(b);
+    });
+  }
+
+  function toggleCommend(id, chosen) {
+    var next = chosen.indexOf(id) >= 0 ? chosen.filter(function (x) { return x !== id; }) : chosen.concat([id]);
+    if (next.length > 2) next = next.slice(1); // a third tap swaps out the oldest pick
+    myCommends = next;
+    $('#commend-error').textContent = '';
+    render();
+    Game.act('commend', { key: key, ids: next }).catch(function (err) {
+      myCommends = null;
+      $('#commend-error').textContent = err.message;
+      render();
+    });
+  }
+
+  // ---------- how to play ----------
+
+  var howtoSeen = {};
+  function showHowto(which) {
+    var team = which === 'any' ? myTeam() : which;
+    $('#howto-any').hidden = which !== 'any';
+    $('#howto-pilot').hidden = !(which === 'pilot' || (which === 'any' && team !== 'controller'));
+    $('#howto-controller').hidden = !(which === 'controller' || (which === 'any' && team !== 'pilot'));
+    $('#howto').hidden = false;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-howto]'), function (b) {
+    b.addEventListener('click', function () { showHowto(b.getAttribute('data-howto')); });
+  });
+  $('#howto-ok').addEventListener('click', function () { $('#howto').hidden = true; });
 
   function join(name) {
     return Game.act('join', { key: key, name: name }).then(function (out) {
@@ -64,6 +160,9 @@
       Game.act('team', { key: key, team: team }).catch(showError);
     });
   });
+
+  var showLength = Game.lengthPicker(showError);
+  var showAirport = Game.airportPicker(showError);
 
   $('#start').addEventListener('click', function () {
     $('#lobby-error').textContent = '';
@@ -101,6 +200,7 @@
     var first = c.crashes[0];
     var mine = c.crashes.filter(function (x) { return x.you && x.you[myId]; })[0];
     myCrash = !!mine;
+    if (mine) { Sound.boom(); if (navigator.vibrate) navigator.vibrate([300, 100, 300]); }
     $('#crash-type').textContent = mine ? 'YOU CRASHED' : TITLES[first.type] || 'CRASH';
     $('#crash-you').textContent = mine ? mine.you[myId] : '';
     $('#crash-text').textContent = mine ? TITLES[mine.type] : c.crashes.map(function (x) { return x.text; }).join(' · ');
@@ -120,16 +220,22 @@
 
   var conn = Game.connect('?key=' + encodeURIComponent(key), {
     state: function (s) {
+      if (s.phase !== 'over') myCommends = null;
       latest = s;
       render();
-      if (s.phase === 'playing' && myTeam() === 'controller') Tower.update(s);
+      if (s.phase === 'playing' && myTeam() === 'controller') Tower.update(s, myId);
       if (!s.paused && !myCrash) $('#crash').hidden = true;
     },
     frame: onFrame,
     crash: onCrash,
     touchdown: function (td) { if (td.pilot === myId) Cockpit.touchdown(td); },
+    event: function (e) {
+      if (e.type === 'nearMiss') { if (e.pilots.indexOf(myId) >= 0) Cockpit.event(e, myId); }
+      else if (e.pilot === myId) Cockpit.event(e);
+    },
     connection: function (up) { $('#offline').hidden = up; },
   });
   Cockpit.init(conn.send, key);
+  Tower.key = key;
   render();
 })();

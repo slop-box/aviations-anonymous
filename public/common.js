@@ -38,6 +38,8 @@ var Game = (function () {
         else if (m.t === 'frame' && handlers.frame) handlers.frame(m);
         else if (m.t === 'crash' && handlers.crash) handlers.crash(m);
         else if (m.t === 'touchdown' && handlers.touchdown) handlers.touchdown(m);
+        else if (m.t === 'event' && handlers.event) handlers.event(m);
+        else if (m.t === 'best' && handlers.best) handlers.best(m);
       };
       sock.onclose = function () {
         if (handlers.connection) handlers.connection(false);
@@ -84,8 +86,79 @@ var Game = (function () {
     return (a + d * t + 360) % 360;
   }
 
+  // The session clock counts down: time left, never below zero.
+  function timeLeft(s) { return clock(Math.max(0, (s.length || 0) - (s.elapsed || 0))); }
+
+  // The 20 / 30 minute buttons in a lobby: highlights the chosen one and sends the host's pick.
+  function lengthPicker(onError) {
+    var btns = document.querySelectorAll('.len-btn');
+    Array.prototype.forEach.call(btns, function (b) {
+      b.addEventListener('click', function () {
+        act('length', { minutes: Number(b.getAttribute('data-minutes')) }).catch(onError || function () {});
+      });
+    });
+    return function (minutes) {
+      Array.prototype.forEach.call(btns, function (b) {
+        b.className = 'len-btn' + (Number(b.getAttribute('data-minutes')) === minutes ? ' chosen' : '');
+      });
+    };
+  }
+
+  // A score with its sign, like +250 or -40.
+  function signed(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n); }
+
+  // The airport buttons in a lobby, built from the server's list. Returns a function that
+  // shows the current choice.
+  function airportPicker(onError) {
+    var box = document.getElementById('airport-pick');
+    var built = '';
+    return function (list, chosen) {
+      list = list || [];
+      var key = list.map(function (a) { return a.id; }).join();
+      if (key !== built) {
+        built = key;
+        box.textContent = '';
+        list.forEach(function (a) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('data-id', a.id);
+          var n = document.createElement('b'); n.textContent = a.name;
+          var d = document.createElement('span'); d.textContent = a.blurb;
+          b.appendChild(n); b.appendChild(d);
+          b.addEventListener('click', function () { act('airport', { id: a.id }).catch(onError || function () {}); });
+          box.appendChild(b);
+        });
+      }
+      Array.prototype.forEach.call(box.children, function (b) {
+        b.className = 'ap-btn' + (b.getAttribute('data-id') === chosen ? ' chosen' : '');
+      });
+    };
+  }
+
+  // The end screen's numbers, as rows of big figures.
+  function fillStats(el, st) {
+    el.textContent = '';
+    if (!st) return;
+    [
+      [st.parked, 'flights parked'], [st.landings, 'landings'], [st.greased, 'greased'],
+      [st.crashes.length, st.crashes.length === 1 ? 'crash' : 'crashes'], [st.nearMisses, 'near-misses'],
+      [st.lateLandings, 'landed late'], [st.wrongGates, 'wrong gates'], [st.towed, 'towed away'],
+    ].forEach(function (r) {
+      var d = document.createElement('div');
+      d.className = 'stat';
+      var n = document.createElement('b');
+      n.textContent = r[0];
+      var l = document.createElement('span');
+      l.textContent = r[1];
+      d.appendChild(n);
+      d.appendChild(l);
+      el.appendChild(d);
+    });
+  }
+
   return {
     act: act, connect: connect, store: store, randomKey: randomKey, $: $,
-    clock: clock, rad: rad, lerpHeading: lerpHeading,
+    clock: clock, rad: rad, lerpHeading: lerpHeading, timeLeft: timeLeft, lengthPicker: lengthPicker, fillStats: fillStats,
+    signed: signed, airportPicker: airportPicker,
   };
 })();

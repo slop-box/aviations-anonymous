@@ -29,6 +29,11 @@
     </div>
     <p id="undecided" class="muted"></p>
     <p id="problem" class="problem"></p>
+    <div id="airport-pick" class="airport-pick" role="group" aria-label="Airport"></div>
+    <div class="length-pick" role="group" aria-label="Session length">
+      <button class="len-btn" type="button" data-minutes="20">20 min</button>
+      <button class="len-btn" type="button" data-minutes="30">30 min</button>
+    </div>
     <button id="start" class="btn" type="button">Start</button>
     <p class="muted hint">At least half the players must be controllers. TV remote: OK to start, Back twice to leave.</p>
   </section>
@@ -39,9 +44,12 @@
   <canvas id="map" class="map"></canvas>
   <div class="tv-bar">
     <span id="airport-name" class="airport-name"></span>
+    <span id="wind" class="wind"></span>
     <span id="traffic" class="traffic"></span>
+    <span id="team-score" class="team-score"></span>
     <span id="clock" class="clock">0:00</span>
   </div>
+  <div id="rwy-status" class="rwy-status"></div>
   <p id="callout" class="callout" hidden></p>
   <button id="end" class="btn end-btn" type="button">End session</button>
   <div id="replay" class="replay" hidden>
@@ -52,12 +60,37 @@
   </div>
 </main>
 
+<!-- Time's up: what happened this session -->
+<main id="over" class="tv-over" hidden>
+  <div class="over-head">
+    <h1 class="title">Time's up!</h1>
+    <p class="team-total">Team score <b id="team-total">0</b></p>
+  </div>
+  <div class="over-cols">
+    <section class="over-board">
+      <table class="board"><tbody id="board"></tbody></table>
+      <p id="commend-status" class="muted"></p>
+    </section>
+    <section class="over-side">
+      <div id="best" class="best" hidden>
+        <canvas id="best-3d"></canvas>
+        <p id="best-title" class="best-title"></p>
+        <p id="best-text" class="best-text"></p>
+      </div>
+      <div id="highlights" class="highlights"></div>
+    </section>
+  </div>
+  <div id="over-stats" class="over-stats"></div>
+  <button id="again" class="btn" type="button">Play again</button>
+</main>
+
 <p id="offline" class="offline" hidden>Reconnecting…</p>
 <script src="/common.js"></script>
 <script src="/map.js"></script>
 <script src="/vendor/three.min.js"></script>
 <script src="/scene3d.js"></script>
 <script src="/tv-remote.js"></script>
+<script src="/sound.js"></script>
 <script src="/tv.js"></script>
 </body>
 </html>

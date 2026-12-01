@@ -23,6 +23,8 @@ var Cockpit = (function () {
       case 'manual': return 'ASK THE TOWER FOR A RUNWAY';
       case 'approach': return 'FINAL RWY ' + p.r + ' · FLY TO THE ◆';
       case 'rollout': return p.t > 0.15 ? 'CLOSE THE THROTTLE TO BRAKE' : 'BRAKING';
+      case 'taxi': return 'TAXI · ASK THE TOWER FOR YOUR GATE · THROTTLE = SPEED';
+      case 'parked': return 'PARKED';
       default: return '';
     }
   }
@@ -145,6 +147,9 @@ var Cockpit = (function () {
       else if (r.above < -90 && r.toTouch > 250) call = 'TOO LOW';
       else if (Math.abs(r.across) > 60 && r.toTouch < 500) call = 'LINE UP';
       else if (kt > 145 && p.a < 300) call = 'TOO FAST · THROTTLE BACK';
+    } else if (p.m === 'taxi' || p.m === 'parked') {
+      var t = drawTaxi(g, p, w, h);
+      call = t.call; red = t.red;
     } else if (r && p.m === 'rollout') {
       if (p.t > 0.15) call = 'THROTTLE BACK!';
       red = r.left < 350 && p.t > 0.15;
@@ -156,6 +161,73 @@ var Cockpit = (function () {
     var callEl = $('#hud-call');
     if (callEl.textContent !== call) callEl.textContent = call;
     callEl.className = 'hud-call' + (red ? ' red' : '');
+    if (red) Sound.beep();
+  }
+
+  // ---------- taxi aids ----------
+
+  // The next junction ahead of p: the nearest sign in front, roughly on the line it's driving.
+  function signAhead(p) {
+    var h = Game.rad(p.h), best = null;
+    (airport.signs || []).forEach(function (s) {
+      var dx = s.x - p.x, dy = s.y - p.y;
+      var along = dx * Math.sin(h) - dy * Math.cos(h);
+      var across = dx * Math.cos(h) + dy * Math.sin(h);
+      if (along < 15 || along > 400 || Math.abs(across) > 25 + along * 0.15) return;
+      if (!best || along < best.along) best = { sign: s, along: along };
+    });
+    return best;
+  }
+
+  function turnTo(a, b) { return ((b - a + 540) % 360) - 180; }
+
+  // On the ground the HUD reads out what's underfoot and the sign at the next junction: each way
+  // out of it with an arrow (left, ahead, right), like the yellow signs at a real airport.
+  function drawTaxi(g, p, w, h) {
+    var on = p.w || '';
+    var grass = on === 'GRASS';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '800 12px ui-monospace, Menlo, Consolas, monospace';
+    g.fillStyle = grass ? '#ff5a5a' : '#7dff9a';
+    if (on) g.fillText('ON ' + on, w / 2, h * 0.3);
+
+    var next = p.m === 'taxi' && signAhead(p);
+    if (next) {
+      var ways = [], seen = {};
+      next.sign.ways.forEach(function (way) {
+        var rel = turnTo(p.h, way.hdg);
+        if (Math.abs(rel) > 135) return; // the way we came from
+        var arrow = Math.abs(rel) < 30 ? '▲' : rel < 0 ? '◀' : '▶';
+        var label = way.kind === 'runway' ? 'RWY ' + way.name : way.name;
+        if (seen[label + arrow]) return;
+        seen[label + arrow] = true;
+        ways.push({ rel: rel, text: arrow === '▶' ? label + ' ▶' : arrow + ' ' + label, runway: way.kind === 'runway' });
+      });
+      ways.sort(function (a, b) { return a.rel - b.rel; });
+      // One board: black on yellow for taxiways and gates, white on red for runways.
+      g.font = '800 13px ui-monospace, Menlo, Consolas, monospace';
+      var pad = 6, gap = 3, boxH = 20;
+      var widths = ways.map(function (x) { return g.measureText(x.text).width + pad * 2; });
+      var total = widths.reduce(function (a, b) { return a + b + gap; }, -gap);
+      var x = w / 2 - total / 2, y = h * 0.62;
+      ways.forEach(function (way, i) {
+        g.fillStyle = way.runway ? '#c8102e' : '#f2c230';
+        g.fillRect(Math.round(x), Math.round(y - boxH / 2), Math.round(widths[i]), boxH);
+        g.fillStyle = way.runway ? '#fff' : '#111';
+        g.fillText(way.text, x + widths[i] / 2, y + 1);
+        x += widths[i] + gap;
+      });
+      g.font = '800 11px ui-monospace, Menlo, Consolas, monospace';
+      g.fillStyle = '#7dff9a';
+      g.fillText(Math.round(next.along / 10) * 10 + ' M', w / 2, y + boxH);
+    }
+
+    if (grass) return { call: 'ON THE GRASS!', red: true };
+    if (p.m === 'parked') return { call: '', red: false };
+    if (/^GATE /.test(on)) return { call: p.v > 4 ? 'STOP HERE TO PARK' : '', red: false };
+    if (p.v < 2 && p.t < 0.05) return { call: 'THROTTLE UP TO TAXI', red: false };
+    return { call: '', red: false };
   }
 
   function scale(g, x, y, dx, dy) {
@@ -186,12 +258,44 @@ var Cockpit = (function () {
   var VERDICT = { good: 'GREASED IT!', hard: 'HARD LANDING' };
   function touchdown(td) {
     $('#ck-land-title').textContent = VERDICT[td.grade] || '';
-    $('#ck-land-why').textContent = td.why.length ? td.why.join(' · ') : td.sink + ' ft/s · ' + td.kt + ' kt';
+    var why = td.why.length ? td.why.join(' · ') : td.sink + ' ft/s · ' + td.kt + ' kt';
+    $('#ck-land-why').textContent = why + (td.late ? ' · ' + td.late + ' s LATE' : ' · ON TIME');
     $('#ck-land').className = 'ck-land ' + td.grade;
     $('#ck-land').hidden = false;
     clearTimeout(landTimer);
     landTimer = setTimeout(function () { $('#ck-land').hidden = true; }, 3500);
     if (navigator.vibrate) navigator.vibrate(td.grade === 'good' ? 60 : [120, 60, 120]);
+    Sound.squeak(td.grade !== 'good');
+  }
+
+  // Something on the ground: parked, the wrong gate, the grass, running late, towed. Same banner
+  // as a touchdown.
+  var EVENTS = {
+    parked: function (e) { return ['PARKED AT GATE ' + e.gate, 'flight done in ' + e.took + ' s · new plane coming', 'good']; },
+    wrongGate: function (e) { return ['WRONG GATE', 'gate ' + e.at + ' is not yours · ask the tower', 'hard']; },
+    grass: function () { return ['ON THE GRASS', 'get back on the taxiway', 'hard']; },
+    late: function () { return ['RUNNING LATE', 'the passengers are getting cross', 'hard']; },
+    towed: function () { return ['TOWED AWAY', 'new plane coming', 'hard']; },
+    tailwind: function (e) { return ['TAILWIND!', 'landed ' + e.runway + ' with the wind behind you', 'hard']; },
+    shortRunway: function (e) { return ['RUNWAY TOO SHORT', e.runway + ' is too short for a ' + e.size + ' plane', 'hard']; },
+    nearMiss: function (e, other) { return ['NEAR MISS!', 'with ' + other + ' · ' + e.metres + ' m', 'hard']; },
+  };
+  // me: this phone's pilot id, for a near-miss (it names both flights).
+  function event(e, me) {
+    var make = EVENTS[e.type];
+    if (!make) return;
+    var other = e.type === 'nearMiss' ? (plane && plane.f === e.flights[0] ? e.flights[1] : e.flights[0]) : null;
+    var t = make(e, other);
+    $('#ck-land-title').textContent = t[0];
+    $('#ck-land-why').textContent = t[1];
+    $('#ck-land').className = 'ck-land ' + t[2];
+    $('#ck-land').hidden = false;
+    clearTimeout(landTimer);
+    landTimer = setTimeout(function () { $('#ck-land').hidden = true; }, 3000);
+    if (navigator.vibrate) navigator.vibrate(e.type === 'nearMiss' ? [80, 40, 80, 40, 200] : t[2] === 'good' ? 60 : [120, 60, 120]);
+    if (e.type === 'parked') Sound.chime();
+    else if (e.type === 'nearMiss') Sound.warn();
+    if (e.type === 'towed') message('Towed ' + e.flight + ' away. New plane coming.', true);
   }
 
   // The windshield, redrawn every animation frame with smooth movement between server frames.
@@ -204,6 +308,7 @@ var Cockpit = (function () {
       view.cockpitView(mine);
       view.render(airport);
       drawIls(mine);
+      Dials.draw($('#ck-dials'), mine, airport.approach || {});
     }
     requestAnimationFrame(loop);
   }
@@ -334,7 +439,7 @@ var Cockpit = (function () {
       abortArmed = 0;
       $('#abort').textContent = 'ABORT';
       Game.act('abort', { key: key }).then(function (out) {
-        message('Aborted ' + out.flight + '. New plane coming.', true);
+        message((out.towed ? 'Towed ' : 'Aborted ') + out.flight + '. New plane coming.', true);
       }).catch(function (err) { message(err.message, true); });
     });
     bindFullScreen();
@@ -386,5 +491,5 @@ var Cockpit = (function () {
     setGear(false, false);
   }
 
-  return { init: init, update: update, touchdown: touchdown };
+  return { init: init, update: update, touchdown: touchdown, event: event };
 })();

@@ -43,6 +43,7 @@ function watch(query = '') {
     if (m.t === 'frame') w.planes = m.planes;
     if (m.t === 'crash') w.crash = m;
     if (m.t === 'touchdown') w.touchdown = m;
+    if (m.t === 'event') w.event = m;
   };
   return w;
 }
@@ -62,7 +63,7 @@ async function main() {
     for (let i = 0; i < 50; i++) { try { if ((await get('/healthz')).status === 200) break; } catch {} await sleep(100); }
     assert.deepEqual(JSON.parse((await get('/healthz')).body), { ok: true, version: 'dev' });
 
-    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript'], ['/map.js', 'text/javascript'], ['/cockpit.js', 'text/javascript'], ['/assets/plane-medium.png', 'image/png'], ['/scene3d.js', 'text/javascript'], ['/tower.js', 'text/javascript'], ['/vendor/three.min.js', 'text/javascript'], ['/models/plane_medium.json', 'application/json'], ['/assets/cockpit-frame.png', 'image/png']]) {
+    for (const [p, type] of [['/', 'text/html'], ['/tv', 'text/html'], ['/style.css', 'text/css'], ['/tv-remote.js', 'text/javascript'], ['/map.js', 'text/javascript'], ['/cockpit.js', 'text/javascript'], ['/assets/plane-medium.png', 'image/png'], ['/scene3d.js', 'text/javascript'], ['/tower.js', 'text/javascript'], ['/vendor/three.min.js', 'text/javascript'], ['/models/plane_medium.json', 'application/json'], ['/assets/cockpit-frame.png', 'image/png'], ['/sound.js', 'text/javascript'], ['/dials.js', 'text/javascript']]) {
       const r = await get(p);
       assert.equal(r.status, 200, p);
       assert.ok(r.type.startsWith(type), p);
@@ -141,6 +142,15 @@ async function main() {
     await until(() => tv.latest.flights.some((f) => f.f === annPlane.f), 'flight details');
     const info = tv.latest.flights.find((f) => f.f === annPlane.f);
     assert.ok(info.gate && /^27[LR]$/.test(info.suggested) && info.land > 0 && info.atGate > info.land && info.fuelEnd > 0, 'flight card details');
+    // Two controllers can pin the same flight; pilots can't pin; unpinning keeps the other's pin.
+    assert.ok((await act('pin', { key: keys[2], flight: annPlane.f, on: true })).pinned);
+    assert.ok((await act('pin', { key: keys[3], flight: annPlane.f.toLowerCase(), on: true })).pinned, 'flight numbers are not case sensitive');
+    assert.match((await act('pin', { key: keys[0], flight: annPlane.f, on: true })).error, /Only controllers/);
+    assert.match((await act('pin', { key: keys[2], flight: 'Q00', on: true })).error, /No flight Q00/);
+    await until(() => tv.latest.flights.find((f) => f.f === annPlane.f).pins.length === 2, 'two pins');
+    await act('pin', { key: keys[2], flight: annPlane.f, on: false });
+    await until(() => tv.latest.flights.find((f) => f.f === annPlane.f).pins.join() === ids[3], 'Dan still pinned');
+    assert.deepEqual(tv.latest.runways.map((r) => r.name + ' ' + r.status), ['09L/27R free', '09R/27L free'], 'runways start free');
     assert.ok(tv.latest.schedule.length >= 5 && tv.latest.schedule.every((t) => /^27[LR]$/.test(t.runway)), 'AI timetable uses the active runways');
 
     // Runways: only real ones, only for pilots, and say which side.
@@ -180,14 +190,28 @@ async function main() {
     await act('runway', { key: keys[1], runway: '9r' });
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).r === '09R', 'Bob on approach to 09R');
     const bobPlane = planeOf(ids[1]);
+    await until(() => tv.latest.runways[1].status === 'landing' && tv.latest.runways[1].flights.includes(bobPlane.f), '09R/27L to show Bob landing');
     await holdUntil(phones[1], { turn: 0, pitch: -0.33, gear: true }, () => tv.planes.some((q) => q.id === bobPlane.id && q.a === 0), 15000);
     await until(() => tv.planes.some((q) => q.id === bobPlane.id && (q.m === 'rollout' || q.m === 'taxi')), 'Bob to land');
     await until(() => phones[1].touchdown, 'Bob to hear how it went');
+    assert.equal(tv.latest.runways[1].status, 'occupied', 'a plane rolling out occupies the runway');
     assert.equal(phones[1].touchdown.flight, bobPlane.f);
     assert.equal(phones[1].touchdown.grade, 'hard', 'no flare is a hard landing');
-    assert.deepEqual(phones[1].touchdown.why, ['too steep']);
-    // Closing the throttle brakes; the plane rolls out, then taxis itself in.
+    assert.deepEqual(phones[1].touchdown.why, ['too steep', 'tailwind'], '09R lands with the wind behind it');
+    // Closing the throttle brakes; the plane rolls out, then Bob drives it on the ground.
     await holdUntil(phones[1], { throttle: 0 }, () => tv.planes.some((q) => q.id === bobPlane.id && q.m === 'taxi'), 8000);
+    await holdUntil(phones[1], { throttle: 0 }, () => tv.planes.some((q) => q.id === bobPlane.id && q.v === 0), 4000);
+    const bobTaxi = tv.planes.find((q) => q.id === bobPlane.id);
+    assert.equal(bobTaxi.p, ids[1], 'Bob keeps his plane on the ground');
+    assert.equal(bobTaxi.w, 'RWY 09R/27L', 'the cockpit is told what it is on');
+    assert.equal(tv.latest.runways[1].status, 'occupied', 'the runway is occupied until he turns off');
+    assert.ok(tv.latest.airport.signs.length > 10, 'phones get the junction signs');
+    // Giving up on the ground: the plane is towed away, freeing the runway, and Bob gets a new one.
+    phones[1].event = null;
+    assert.ok((await act('abort', { key: keys[1] })).towed, 'abort on the ground tows');
+    await until(() => phones[1].event && phones[1].event.type === 'towed' && phones[1].event.pilot === ids[1], 'Bob to hear he was towed');
+    // Free of Bob's plane, that is: AI traffic (from 70 s) may already be lining up for it.
+    await until(() => !tv.latest.runways[1].flights.includes(bobPlane.f) && tv.latest.runways[1].status !== 'occupied', 'the runway to be free of the towed plane');
 
     // Ann's next plane forgets the gear: a belly landing is a runway collision.
     await until(() => planeOf(ids[0]) && planeOf(ids[0]).id !== annPlane.id, 'Ann gets a new plane', 4000);
@@ -201,7 +225,7 @@ async function main() {
     assert.match(tv.crash.crashes[0].you[ids[0]], /WITH THE GEAR UP/);
     await until(() => !tv.latest.paused, 'the game to carry on', 4000);
 
-    // Bob gets a new plane after landing, and can abort it for another.
+    // Bob got a new plane after being towed, and can abort it for another.
     await until(() => planeOf(ids[1]) && planeOf(ids[1]).id !== bobPlane.id, 'Bob gets a new plane', 4000);
     const bob2 = planeOf(ids[1]);
     assert.ok(tv.latest.airport.approach.slope > 0, 'phones get the glide slope for the needles');

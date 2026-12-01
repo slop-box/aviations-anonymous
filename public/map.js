@@ -107,11 +107,18 @@ var AirportMap = (function () {
       minX = Math.min(minX, r.a.x, r.b.x); maxX = Math.max(maxX, r.a.x, r.b.x);
       minY = Math.min(minY, r.a.y, r.b.y); maxY = Math.max(maxY, r.a.y, r.b.y);
     });
-    var t = airport.terminal;
-    minY = Math.min(minY, t.y); maxY = Math.max(maxY, t.y + t.h);
+    terminalsOf(airport).forEach(function (t) {
+      minX = Math.min(minX, t.x); maxX = Math.max(maxX, t.x + t.w);
+      minY = Math.min(minY, t.y); maxY = Math.max(maxY, t.y + t.h);
+    });
     g.fillRect(Math.floor(minX / 8) - pad, Math.floor(minY / 8) - pad, Math.ceil((maxX - minX) / 8) + pad * 2, Math.ceil((maxY - minY) / 8) + pad * 2);
     return c;
   }
+
+  function terminalsOf(airport) { return airport.terminals || [airport.terminal]; }
+
+  // A gate's lead-in: from its taxiway to the stand (older data: straight up from the stand).
+  function leadOf(gt) { return gt.lead || [gt.x, gt.y - 120]; }
 
   // ---------- drawing ----------
 
@@ -169,6 +176,20 @@ var AirportMap = (function () {
         line(view, [[r.a.x, r.a.y], [r.b.x, r.b.y]], Math.max(1, ui * 1.5), COLORS.marking);
         ctx.setLineDash([]);
       });
+      // Closed runways: a big red X at each end and in the middle (airport.closed set by the page).
+      airport.runways.forEach(function (r, i) {
+        if (!airport.closed || !airport.closed[i]) return;
+        [0.12, 0.5, 0.88].forEach(function (k) {
+          var c = toScreen(view, r.a.x + (r.b.x - r.a.x) * k, r.a.y + (r.b.y - r.a.y) * k);
+          var s = Math.max(6, r.width * view.scale * 2.2);
+          ctx.strokeStyle = '#ff3b3b';
+          ctx.lineWidth = Math.max(2, ui * 4);
+          ctx.beginPath();
+          ctx.moveTo(c[0] - s, c[1] - s); ctx.lineTo(c[0] + s, c[1] + s);
+          ctx.moveTo(c[0] + s, c[1] - s); ctx.lineTo(c[0] - s, c[1] + s);
+          ctx.stroke();
+        });
+      });
       airport.ends.forEach(function (e) {
         var h = Game.rad(e.heading), along = 40, side = 22;
         var sx = Math.cos(h), sy = Math.sin(h);   // across the runway
@@ -189,18 +210,21 @@ var AirportMap = (function () {
         sign(t.name, p[0] + (vertical ? ui * 16 : 0), p[1] + (vertical ? 0 : -ui * 12), ui * 11, '#111', COLORS.taxiLine);
       });
 
-      // Terminal and gates.
-      var term = airport.terminal, tp = toScreen(view, term.x, term.y);
-      if (sprites.terminal) {
-        ctx.drawImage(sprites.terminal.img, tp[0], tp[1], term.w * view.scale, term.h * view.scale);
-      } else {
-        ctx.fillStyle = '#9aa3b2';
-        ctx.fillRect(tp[0], tp[1], term.w * view.scale, term.h * view.scale);
-      }
+      // Terminals and gates.
+      terminalsOf(airport).forEach(function (term) {
+        var tp = toScreen(view, term.x, term.y);
+        if (sprites.terminal) {
+          ctx.drawImage(sprites.terminal.img, tp[0], tp[1], term.w * view.scale, term.h * view.scale);
+        } else {
+          ctx.fillStyle = '#9aa3b2';
+          ctx.fillRect(tp[0], tp[1], term.w * view.scale, term.h * view.scale);
+        }
+      });
       airport.gates.forEach(function (gt) {
         var p = toScreen(view, gt.x, gt.y);
-        line(view, [[gt.x, gt.y - 70], [gt.x, gt.y + 50]], Math.max(1, ui * 1.2), COLORS.taxiLine);
-        sign(gt.name, p[0], p[1] + ui * 14, ui * 10, '#f2c230', '#111');
+        var ld = leadOf(gt), dir = gt.y >= ld[1] ? 1 : -1; // which way the stand faces the terminal
+        line(view, [[gt.x, gt.y - 70 * dir], [gt.x, gt.y + 50 * dir]], Math.max(1, ui * 1.2), COLORS.taxiLine);
+        sign(gt.name, p[0], p[1] + ui * 14 * dir, ui * 10, '#f2c230', '#111');
       });
     }
 
@@ -266,7 +290,7 @@ var AirportMap = (function () {
         var alt = p.a <= 0 ? '' : ' ' + (h100 < 10 ? '00' : h100 < 100 ? '0' : '') + h100;
         var status = p.m === 'crashed' ? 'CRASH'
           : p.k === 'ai' ? (p.m === 'final' ? 'AI ARR ' + p.r : p.m === 'takeoff' || p.m === 'climb' ? 'AI DEP ' + p.r : p.m === 'taxi' ? 'AI TAXI' : 'AI')
-          : p.m === 'approach' ? 'RWY ' + p.r : p.m === 'rollout' ? 'LANDED' : p.m === 'taxi' || p.m === 'parked' ? 'TO GATE' : !p.p ? 'NO PILOT' : !p.g ? '' : 'GEAR DN';
+          : p.m === 'approach' ? 'RWY ' + p.r : p.m === 'rollout' ? 'LANDED' : p.m === 'taxi' && p.w === 'GRASS' ? 'ON GRASS' : p.m === 'taxi' && p.p ? 'TAXI ' + p.w : p.m === 'parked' ? 'PARKED' : p.m === 'taxi' ? 'TO GATE' : !p.p ? 'NO PILOT' : !p.g ? '' : 'GEAR DN';
         ctx.font = 'bold ' + (ui * 14) + 'px system-ui, sans-serif';
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
         var text = p.f + alt;

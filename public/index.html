@@ -37,8 +37,26 @@
       <span class="team-count" id="count-controller"></span>
     </button>
     <p id="problem" class="problem"></p>
+    <div id="airport-pick" class="airport-pick" role="group" aria-label="Airport"></div>
+    <div class="length-pick" role="group" aria-label="Session length">
+      <button class="len-btn" type="button" data-minutes="20">20 min</button>
+      <button class="len-btn" type="button" data-minutes="30">30 min</button>
+    </div>
     <button id="start" class="btn" type="button">Start</button>
+    <button class="btn btn-ghost" type="button" data-howto="any">How to play</button>
     <p id="lobby-error" class="error"></p>
+  </section>
+
+  <!-- Time's up -->
+  <section id="over" hidden>
+    <h1 class="title">Time's up!</h1>
+    <p class="my-score">Your score <b id="my-score">0</b> · team <span id="my-team-total">0</span></p>
+    <table class="breakdown"><tbody id="breakdown"></tbody></table>
+    <h2 class="commend-h">Commend 2 players</h2>
+    <p class="muted">Who helped the most? They get bonus points.</p>
+    <div id="commend-list" class="commend-list"></div>
+    <p id="commend-error" class="error"></p>
+    <div id="over-stats" class="over-stats"></div>
   </section>
 
   <!-- In a session -->
@@ -67,6 +85,7 @@
             <div class="hud-bottom"><span id="hud-gear" class="hud-gear">GEAR UP</span><span id="ck-status" class="hud-status"></span></div>
           </div>
           <button id="fs-btn" class="fs-btn" type="button">⛶ FULL SCREEN</button>
+          <button class="help-btn ck-help" type="button" data-howto="pilot" aria-label="How to fly">?</button>
           <div id="scroll-hint" class="scroll-hint" hidden>
             <p>Swipe up on the view to hide the browser bars, then</p>
             <button id="lock-btn" class="btn" type="button">LOCK VIEW</button>
@@ -88,6 +107,7 @@
             <p id="ck-msg" class="ck-msg"></p>
             <button id="abort" class="abort" type="button">ABORT</button>
           </div>
+          <canvas id="ck-dials" class="ck-dials"></canvas>
           <div class="stick-wrap">
             <div id="stick" class="stick">
               <img class="stick-base" src="/assets/stick-base.png" alt="">
@@ -104,31 +124,95 @@
 
     <!-- Controller: look up flights, read the timetable -->
     <div id="role-controller" class="tower" hidden>
-      <form id="lookup-form" class="lookup" autocomplete="off">
-        <input id="lookup" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Flight #, like A42">
-        <button class="btn" type="submit">Look up</button>
-      </form>
-      <p id="lookup-msg" class="error"></p>
-      <div id="recent" class="chips"></div>
-
-      <div id="card" class="card" hidden>
-        <div class="card-head">
-          <span id="c-flight" class="c-flight"></span>
-          <span id="c-kind" class="c-kind"></span>
-        </div>
-        <p id="c-status" class="c-status"></p>
-        <canvas id="c-radar" class="c-radar" width="640" height="400"></canvas>
-        <dl id="c-grid" class="c-grid"></dl>
+      <!-- Pinned flights: always on top, one tap to open -->
+      <div class="pins-bar">
+        <span class="pins-label">PINNED</span>
+        <div id="pins" class="pins"><span class="muted">Tap ☆ on a flight to pin it</span></div>
+        <button class="help-btn" type="button" data-howto="controller" aria-label="How to control">?</button>
       </div>
+      <nav class="tabs">
+        <button type="button" class="tab on" data-tab="flights">Flights</button>
+        <button type="button" class="tab" data-tab="airport">Airport</button>
+        <button type="button" class="tab" data-tab="times">Timetable</button>
+      </nav>
 
-      <h3 class="tower-h">AI timetable</h3>
-      <table class="timetable"><tbody id="timetable"></tbody></table>
+      <section id="tab-flights" class="tab-body">
+        <form id="lookup-form" class="lookup" autocomplete="off">
+          <input id="lookup" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Flight #, like A42">
+          <button class="btn" type="submit">Open</button>
+        </form>
+        <p id="lookup-msg" class="error"></p>
+        <ul id="flight-list" class="flight-list"></ul>
+        <p id="flight-empty" class="muted"></p>
+      </section>
 
-      <h3 class="tower-h">Everyone in the air</h3>
-      <div id="all-flights" class="chips"></div>
+      <section id="tab-card" class="tab-body" hidden>
+        <div id="card" class="card">
+          <div class="card-head">
+            <span id="c-flight" class="c-flight"></span>
+            <span id="c-kind" class="c-kind"></span>
+            <button id="c-pin" class="pin-btn" type="button">☆ PIN</button>
+          </div>
+          <p id="c-status" class="c-status"></p>
+          <p id="c-pinned" class="c-pinned"></p>
+          <canvas id="c-radar" class="c-radar" width="640" height="400"></canvas>
+          <dl id="c-grid" class="c-grid"></dl>
+        </div>
+      </section>
+
+      <section id="tab-airport" class="tab-body" hidden>
+        <p id="ap-wind" class="ap-wind"></p>
+        <h3 class="tower-h">Runways</h3>
+        <table class="timetable"><tbody id="rwy-table"></tbody></table>
+        <h3 class="tower-h">Gates</h3>
+        <canvas id="gate-map" class="c-radar" width="640" height="300"></canvas>
+        <table class="timetable"><tbody id="gate-table"></tbody></table>
+      </section>
+
+      <section id="tab-times" class="tab-body" hidden>
+        <h3 class="tower-h">AI timetable · can't be changed</h3>
+        <table class="timetable"><tbody id="timetable"></tbody></table>
+      </section>
     </div>
   </section>
 </main>
+<!-- How to play: shown the first time you play each role, and from every ? button -->
+<div id="howto" class="howto" hidden>
+  <div class="howto-box">
+    <section id="howto-any">
+      <h2>How to play</h2>
+      <p>Land every plane at a very busy airport, together.</p>
+      <ul>
+        <li><b class="pilot-ink">Pilots</b> fly from a cockpit on their phone. They can't see the map.</li>
+        <li><b class="controller-ink">Controllers</b> can see everything (the TV and their phones) and talk the pilots down to the right runway and gate.</li>
+        <li>Talk out loud! Planes are only shared by talking.</li>
+        <li>Crashes happen. Watch the replay on the TV, then carry on.</li>
+      </ul>
+    </section>
+    <section id="howto-pilot">
+      <h2 class="pilot-ink">Flying</h2>
+      <ol>
+        <li>Shout your <b>flight number</b> (top left, like B17) to the controllers.</li>
+        <li>Ask for a <b>runway</b>, type it (like 27L) and press <b>Set</b>. You jump to final approach.</li>
+        <li><b>Gear down!</b> Steer and pitch so the ◆ diamonds sit in the middle. Throttle back.</li>
+        <li>Just before the ground, pull back gently to <b>flare</b>. Hard or fast landings cost points.</li>
+        <li>Close the throttle to <b>brake</b>. Ask for your <b>gate</b> and the way there, steer with the stick, and stop on the gate's stand.</li>
+        <li><b>ABORT</b> (tap twice) gives the plane back. It costs points, but less than a crash.</li>
+      </ol>
+    </section>
+    <section id="howto-controller">
+      <h2 class="controller-ink">Controlling</h2>
+      <ol>
+        <li>When a pilot shouts a flight number, find it in <b>Flights</b> and ☆ <b>pin</b> it. Everyone who pinned a flight shares its score.</li>
+        <li>Give them a <b>runway</b>. At the small airport the card says which. At bigger ones, work it out: into the wind, long enough, open, and not busy.</li>
+        <li>Watch the TV: two planes on one runway is a crash. Warn pilots who get close to each other.</li>
+        <li>After landing, give the <b>gate</b> and the way there: "left on A, right at gate 4".</li>
+        <li>The <b>Timetable</b> shows the AI planes. They never dodge, so fit around them.</li>
+      </ol>
+    </section>
+    <button id="howto-ok" class="btn" type="button">Got it</button>
+  </div>
+</div>
 <div id="crash" class="crash-screen" hidden>
   <p id="crash-type" class="crash-type"></p>
   <p id="crash-text" class="crash-text"></p>
@@ -139,6 +223,8 @@
 <script src="/vendor/three.min.js"></script>
 <script src="/map.js"></script>
 <script src="/scene3d.js"></script>
+<script src="/sound.js"></script>
+<script src="/dials.js"></script>
 <script src="/cockpit.js"></script>
 <script src="/tower.js"></script>
 <script src="/phone.js"></script>

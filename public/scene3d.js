@@ -39,7 +39,8 @@ var Scene3D = (function () {
   // The airport painted onto one texture at 2 metres a pixel: farmland, runways with their
   // markings and numbers, taxiways with yellow lines, the apron and gate stands.
   function groundTexture(airport) {
-    var M = 2;
+    // 2 metres a pixel, coarser for big airports so the texture stays under 4096 pixels (phones).
+    var M = Math.max(2, Math.ceil(Math.max(airport.w, airport.h) / 4000));
     var c = document.createElement('canvas');
     c.width = Math.ceil(airport.w / M); c.height = Math.ceil(airport.h / M);
     var g = c.getContext('2d');
@@ -51,14 +52,16 @@ var Scene3D = (function () {
       pts.forEach(function (p, i) { if (i) g.lineTo(p[0] / M, p[1] / M); else g.moveTo(p[0] / M, p[1] / M); });
       g.stroke();
     }
-    // Apron in front of the terminal.
-    var t = airport.terminal;
-    var taxiY = airport.taxiways[0].points[0][1];
+    // Aprons in front of the terminals.
     g.fillStyle = '#8d9096';
-    g.fillRect((t.x - 60) / M, (taxiY + 20) / M, (t.w + 120) / M, (t.y - taxiY) / M);
+    (airport.aprons || []).forEach(function (a) { g.fillRect(a.x / M, a.y / M, a.w / M, a.h / M); });
     airport.taxiways.forEach(function (tw) { line(tw.points, tw.width * 1.4, '#62666e'); });
-    airport.taxiways.forEach(function (tw) { line(tw.points, 1.5, '#f2c230'); });
-    airport.gates.forEach(function (gt) { line([[gt.x, taxiY], [gt.x, gt.y + 20]], 1.5, '#f2c230'); });
+    // Centrelines a bit wider than real, so the pilot can follow them at the low resolution.
+    airport.taxiways.forEach(function (tw) { line(tw.points, 3, '#f2c230'); });
+    airport.gates.forEach(function (gt) {
+      var ld = gt.lead, dir = gt.y >= ld[1] ? 1 : -1;
+      line([ld, [gt.x, gt.y + 20 * dir]], 3, '#f2c230');
+    });
     airport.runways.forEach(function (r) {
       line([[r.a.x, r.a.y], [r.b.x, r.b.y]], r.width, '#3a3d44');
       g.setLineDash([30 / M, 20 / M]);
@@ -126,14 +129,19 @@ var Scene3D = (function () {
       ground.position.set(airport.w / 2, 0, airport.h / 2);
       world.add(ground);
 
-      // The terminal: a long box with a glass band, from the airport's footprint.
-      var t = airport.terminal;
-      var term = new THREE.Mesh(new THREE.BoxGeometry(t.w, 18, t.h * 0.5), new THREE.MeshLambertMaterial({ color: 0xc8cbd0 }));
-      term.position.set(t.x + t.w / 2, 9, t.y + t.h * 0.25);
-      world.add(term);
-      var glass = new THREE.Mesh(new THREE.BoxGeometry(t.w + 4, 6, t.h * 0.5 + 4), new THREE.MeshLambertMaterial({ color: 0x2d5571 }));
-      glass.position.set(t.x + t.w / 2, 10, t.y + t.h * 0.25);
-      world.add(glass);
+      // The terminals: long boxes with a glass band, on the half of each footprint facing its gates.
+      var terminals = airport.terminals || [airport.terminal];
+      terminals.forEach(function (t) {
+        var facesUp = airport.gates.some(function (gt) { return gt.x > t.x && gt.x < t.x + t.w && gt.y < t.y; });
+        var z = facesUp ? t.y + t.h * 0.25 : t.y + t.h * 0.75;
+        var term = new THREE.Mesh(new THREE.BoxGeometry(t.w, 18, t.h * 0.5), new THREE.MeshLambertMaterial({ color: 0xc8cbd0 }));
+        term.position.set(t.x + t.w / 2, 9, z);
+        world.add(term);
+        var glass = new THREE.Mesh(new THREE.BoxGeometry(t.w + 4, 6, t.h * 0.5 + 4), new THREE.MeshLambertMaterial({ color: 0x2d5571 }));
+        glass.position.set(t.x + t.w / 2, 10, z);
+        world.add(glass);
+      });
+      var t = terminals[0];
 
       function put(name, x, z, rotY, scale) {
         if (!geometries[name]) return;
@@ -150,13 +158,80 @@ var Scene3D = (function () {
       // Trees scattered around the fields, kept off the airport itself (seeded, so all screens match).
       var seed = 11;
       function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
-      for (var i = 0; i < 260; i++) {
+      // Kept 500 m clear of every runway, taxiway and terminal.
+      var minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      function grow(x, z) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+      airport.runways.forEach(function (r) { grow(r.a.x, r.a.y); grow(r.b.x, r.b.y); });
+      terminals.forEach(function (tm) { grow(tm.x, tm.y); grow(tm.x + tm.w, tm.y + tm.h); });
+      var trees = Math.round(260 * (airport.w * airport.h) / (6400 * 3600));
+      for (var i = 0; i < trees; i++) {
         var x = rnd() * airport.w, z = rnd() * airport.h;
-        if (x > 1700 && x < 4700 && z > 1100 && z < 2500) continue;
+        if (x > minX - 500 && x < maxX + 500 && z > minZ - 500 && z < maxZ + 500) continue;
         put('tree', x, z, rnd() * 6, 2 + rnd() * 2);
       }
+      // Junction signs, set back on the corner between the ways, and a number over every gate.
+      (airport.signs || []).forEach(function (s) {
+        var corner = bestCorner(s.ways);
+        var parts = [], seen = {};
+        s.ways.forEach(function (w) {
+          if (seen[w.name]) return;
+          seen[w.name] = true;
+          parts.push({ text: w.name, runway: w.kind === 'runway' });
+        });
+        var b = board(parts, 7);
+        b.position.set(s.x + Math.sin(corner) * 48, 5, s.y - Math.cos(corner) * 48);
+        world.add(b);
+      });
+      // Gate numbers hang on the terminal wall behind each stand.
+      airport.gates.forEach(function (gt) {
+        var b = board([{ text: gt.name }], 11);
+        var dir = gt.y >= gt.lead[1] ? 1 : -1;
+        b.position.set(gt.x, 26, gt.y + 58 * dir);
+        world.add(b);
+      });
       scene.add(world);
       worldFor = airport.id;
+    }
+
+    // The diagonal (radians) furthest from every way out of a junction, so its sign stands on grass.
+    function bestCorner(ways) {
+      var best = 0, bestGap = -1;
+      [45, 135, 225, 315].forEach(function (d) {
+        var gap = 360;
+        ways.forEach(function (w) { gap = Math.min(gap, Math.abs(((w.hdg - d + 540) % 360) - 180)); });
+        if (gap > bestGap) { bestGap = gap; best = d; }
+      });
+      return Game.rad(best);
+    }
+
+    // A sign board that always faces the camera: black on yellow, runways white on red.
+    function board(parts, height) {
+      var c = document.createElement('canvas');
+      var g = c.getContext('2d');
+      var font = 'bold 26px monospace', pad = 8, gap = 4;
+      g.font = font;
+      var widths = parts.map(function (p) { return Math.ceil(g.measureText(p.text).width) + pad * 2; });
+      c.width = widths.reduce(function (a, b) { return a + b + gap; }, -gap) + 4;
+      c.height = 36;
+      g.fillStyle = '#111';
+      g.fillRect(0, 0, c.width, c.height);
+      g.font = font;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      var x = 2;
+      parts.forEach(function (p, i) {
+        g.fillStyle = p.runway ? '#c8102e' : '#f2c230';
+        g.fillRect(x, 2, widths[i], c.height - 4);
+        g.fillStyle = p.runway ? '#fff' : '#111';
+        g.fillText(p.text, x + widths[i] / 2, c.height / 2 + 1);
+        x += widths[i] + gap;
+      });
+      var tex = new THREE.CanvasTexture(c);
+      tex.magFilter = THREE.NearestFilter;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      var s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+      s.scale.set(height * c.width / c.height, height, 1);
+      return s;
     }
 
     function planeMesh(p) {

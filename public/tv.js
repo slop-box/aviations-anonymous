@@ -30,8 +30,15 @@
     }
 
     var lobby = s.phase === 'lobby';
+    var over = s.phase === 'over';
     $('#lobby').hidden = !lobby;
-    $('#playing').hidden = lobby;
+    $('#playing').hidden = lobby || over;
+    $('#over').hidden = !over;
+    if (over) {
+      if (replay) { replay = null; $('#replay').hidden = true; }
+      renderOver(s);
+      return;
+    }
 
     if (lobby) {
       fillList($('#list-pilot'), s.players.filter(function (p) { return p.team === 'pilot'; }));
@@ -43,12 +50,85 @@
       $('#problem').textContent = s.problem || 'Ready for takeoff';
       $('#problem').className = 'problem' + (s.problem ? '' : ' ready');
       $('#start').disabled = !!s.problem;
+      showLength(s.minutes);
+      showAirport(s.airports, s.airportId);
     } else {
       if (!s.paused && replay) { replay = null; $('#replay').hidden = true; }
-      $('#clock').textContent = Game.clock(s.elapsed);
+      var left = Math.max(0, s.length - s.elapsed);
+      $('#clock').textContent = Game.timeLeft(s);
+      $('#team-score').textContent = s.scores ? 'TEAM ' + s.scores.team : '';
+      $('#clock').className = 'clock' + (left <= 60 ? ' ending' : '');
       $('#airport-name').textContent = s.airport ? s.airport.name : '';
+      renderRunways(s.runways || []);
+      if (s.airport) s.airport.closed = (s.runways || []).map(function (r) { return r.status === 'closed'; });
+      $('#wind').textContent = s.wind !== null ? 'WIND ' + ('00' + s.wind).slice(-3) + '° ' + windArrow(s.wind) : '';
       resize();
     }
+  }
+
+  // The end screen: everyone's score, the team total, highlights, and the best crash again.
+  var overShown = false;
+  function renderOver(s) {
+    var sc = s.scores || { players: [], team: 0 };
+    $('#team-total').textContent = sc.team;
+    var tb = $('#board');
+    tb.textContent = '';
+    sc.players.forEach(function (p, i) {
+      var tr = document.createElement('tr');
+      tr.className = p.team;
+      [i + 1, p.name, p.team === 'pilot' ? 'Pilot' : 'Controller', p.commended ? '★ ' + p.commended : '', p.score].forEach(function (v, j) {
+        var td = document.createElement('td');
+        td.textContent = v;
+        if (j === 4) td.className = 'num' + (p.score < 0 ? ' neg' : '');
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    var done = Object.keys(s.commends || {}).filter(function (id) { return (s.commends[id] || []).length; }).length;
+    $('#commend-status').textContent = 'Commend 2 players on your phone · ' + done + ' of ' + sc.players.length + ' have';
+    var hl = $('#highlights');
+    hl.textContent = '';
+    (s.highlights || []).forEach(function (h) {
+      var d = document.createElement('div');
+      d.className = 'hl';
+      var t = document.createElement('span'); t.className = 'hl-title'; t.textContent = h.title;
+      var n = document.createElement('b'); n.textContent = h.name;
+      var x = document.createElement('span'); x.className = 'hl-detail'; x.textContent = h.detail;
+      d.appendChild(t); d.appendChild(n); d.appendChild(x);
+      hl.appendChild(d);
+    });
+    Game.fillStats($('#over-stats'), s.stats);
+    if (!overShown) { overShown = true; Sound.fanfare(); $('#again').focus(); }
+  }
+
+  // The best crash of the session, on a loop beside the scores.
+  var best = null, bestView = null;
+  function onBest(c) {
+    if (!c.frames || !c.frames.length) return;
+    var first = c.crashes[0];
+    $('#best-title').textContent = 'CRASH OF THE DAY · ' + (TITLES[first.type] || 'CRASH');
+    $('#best-text').textContent = c.crashes.map(function (x) { return x.text; }).join(' · ');
+    $('#best').hidden = false;
+    best = { frames: c.frames, started: Date.now(), seconds: c.seconds, focus: first.planes[0], crash: first, boomed: true };
+  }
+
+  // An arrow showing which way the wind blows (it comes from `from`, so it points the other way).
+  function windArrow(from) {
+    var arrows = ['↓', '↙', '←', '↖', '↑', '↗', '→', '↘'];
+    return arrows[Math.round(((from % 360) + 360) % 360 / 45) % 8];
+  }
+
+  // Runway status in the corner: free, landing or occupied, and by whom.
+  function renderRunways(list) {
+    var box = $('#rwy-status');
+    box.textContent = '';
+    list.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'rs rs-' + r.status;
+      row.textContent = r.name + '  ' + r.status.toUpperCase() + (r.flights.length ? ' · ' + r.flights.join(', ') : '') +
+        (r.status === 'closed' && latest ? ' · opens in ' + Game.clock(Math.max(0, r.until - latest.elapsed)) : '');
+      box.appendChild(row);
+    });
   }
 
   // The canvas matches the screen's real pixels, so the map stays sharp on a 4K TV.
@@ -61,8 +141,13 @@
 
   function loop() {
     if (latest && latest.phase === 'playing' && latest.airport) {
-      if (replay) drawReplay();
+      if (replay) drawReplay(replayView || (replayView = Scene3D.create($('#replay-3d'), { pixelHeight: 240, fov: 55 })), replay);
       else map.draw(latest.airport, planes.planes());
+    } else if (latest && latest.phase === 'over' && best && latest.airport) {
+      if (!bestView) bestView = Scene3D.create($('#best-3d'), { pixelHeight: 200, fov: 55 });
+      // Loop it, with a breath after each fireball.
+      if ((Date.now() - best.started) / 1000 > best.seconds + 1.5) best.started = Date.now();
+      drawReplay(bestView, best);
     }
     requestAnimationFrame(loop);
   }
@@ -84,8 +169,37 @@
   function onTouchdown(td) {
     var el = $('#callout');
     el.textContent = td.flight + (td.grade === 'good' ? ' GREASED IT on ' : ' HARD LANDING on ') + td.runway +
-      (td.grade === 'good' ? '' : ' · ' + td.why.join(', '));
+      (td.grade === 'good' ? '' : ' · ' + td.why.join(', ')) + (td.late ? ' · ' + td.late + ' s LATE' : '');
     el.className = 'callout ' + td.grade;
+    el.hidden = false;
+    clearTimeout(calloutTimer);
+    calloutTimer = setTimeout(function () { el.hidden = true; }, 3500);
+  }
+
+  // The ground gets called out too: parking is good news, the rest is for the room to laugh at.
+  var EVENT_TEXT = {
+    parked: function (e) { return [e.flight + ' PARKED AT GATE ' + e.gate + ' · ' + e.took + ' s', 'good']; },
+    wrongGate: function (e) { return [e.flight + ' PULLED UP AT THE WRONG GATE (' + e.at + ', not ' + e.gate + ')', 'hard']; },
+    grass: function (e) { return [e.flight + ' IS ON THE GRASS', 'hard']; },
+    late: function (e) { return [e.flight + ' IS TAKING FOREVER TO TAXI', 'hard']; },
+    towed: function (e) { return [e.flight + ' WAS TOWED AWAY', 'hard']; },
+  };
+  EVENT_TEXT.runwayClosed = function (e) { return ['RUNWAY ' + e.runway + ' CLOSED FOR WORKS', 'near']; };
+  EVENT_TEXT.runwayOpen = function (e) { return ['RUNWAY ' + e.runway + ' IS OPEN AGAIN', 'good']; };
+  EVENT_TEXT.tailwind = function (e) { return [e.flight + ' LANDED ' + e.runway + ' WITH A TAILWIND', 'hard']; };
+  EVENT_TEXT.shortRunway = function (e) { return [e.flight + ' SQUEEZED A ' + e.size.toUpperCase() + ' ONTO SHORT ' + e.runway, 'hard']; };
+  EVENT_TEXT.nearMiss = function (e) {
+    var where = e.where === 'air' ? 'IN THE AIR' : e.where === 'ground' ? 'ON THE GROUND' : 'OVER THE RUNWAY';
+    return ['NEAR MISS ' + where + ': ' + e.flights.join(' & ') + ' · ' + e.metres + ' m', 'near'];
+  };
+  function onEvent(e) {
+    if (e.type === 'nearMiss') Sound.warn();
+    var make = EVENT_TEXT[e.type];
+    if (!make) return;
+    var t = make(e);
+    var el = $('#callout');
+    el.textContent = t[0];
+    el.className = 'callout ' + t[1];
     el.hidden = false;
     clearTimeout(calloutTimer);
     calloutTimer = setTimeout(function () { el.hidden = true; }, 3500);
@@ -105,7 +219,9 @@
     $('#replay-title').textContent = TITLES[first.type] || 'CRASH';
     $('#replay-text').textContent = c.crashes.map(function (x) { return x.text; }).join(' · ');
     $('#replay').hidden = false;
-    replay = { frames: c.frames, started: Date.now(), seconds: c.seconds, focus: first.planes[0], crash: first };
+    $('#replay').className = 'replay shake';
+    replay = { frames: c.frames, started: Date.now(), seconds: c.seconds, focus: first.planes[0], crash: first, boomed: false };
+    Sound.alarm();
   }
 
   // Plane positions at a moment in the recording, blended between the two nearest frames.
@@ -127,8 +243,7 @@
     });
   }
 
-  function drawReplay() {
-    if (!replayView) replayView = Scene3D.create($('#replay-3d'), { pixelHeight: 240, fov: 55 });
+  function drawReplay(view, replay) {
     var frames = replay.frames;
     var span = frames[frames.length - 1].time - frames[0].time;
     var elapsed = (Date.now() - replay.started) / 1000;
@@ -137,30 +252,80 @@
     var now = frames[0].time + span * k;
     var planes = planesAt(frames, now);
     var focus = planes.filter(function (p) { return p.id === replay.focus; })[0] || planes[0];
-    replayView.setPlanes(planes, null);
-    if (focus) replayView.chaseView(focus, elapsed * 0.25);
+    view.setPlanes(planes, null);
+    if (focus) view.chaseView(focus, elapsed * 0.25);
     var boom = k < 1 ? 0 : Math.min(1, (elapsed - playFor) / 0.4);
+    if (k >= 1 && !replay.boomed) {
+      replay.boomed = true;
+      Sound.boom();
+      $('#replay').className = 'replay boom';
+    }
     var c = replay.crash;
-    replayView.showExplosion(c.x, c.alt, c.y, boom * (60 + 20 * Math.sin(Date.now() / 70)));
-    replayView.render(latest.airport);
+    view.showExplosion(c.x, c.alt, c.y, boom * (60 + 20 * Math.sin(Date.now() / 70)));
+    view.render(latest.airport);
   }
 
   function start() { Game.act('start').catch(function () {}); }
   function end() { Game.act('end').catch(function () {}); }
-  $('#start').addEventListener('click', start);
+  var showLength = Game.lengthPicker();
+  var showAirport = Game.airportPicker();
+  $('#start').addEventListener('click', function () { Sound.unlock(); start(); });
+  $('#again').addEventListener('click', function () { overShown = false; best = null; $('#best').hidden = true; end(); });
   $('#end').addEventListener('click', end);
   // TV remotes send Enter (keyCode 13) for OK. In the lobby it starts the session.
+  // OK on a focused button presses it (the browser does that); OK with nothing focused starts.
+  // The arrows move between the buttons on screen, nearest first in that direction.
+  var ARROWS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down' };
   document.addEventListener('keydown', function (e) {
+    var dir = ARROWS[e.key] || ARROWS[e.keyCode];
+    if (dir) { e.preventDefault(); moveFocus(dir); return; }
     if (!(e.keyCode === 13 || e.key === 'Enter')) return;
-    if (document.activeElement === $('#start') || document.activeElement === $('#end')) return;
-    if (latest && latest.phase === 'lobby') start();
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
+    if (latest && latest.phase === 'lobby') { Sound.unlock(); start(); }
   });
+
+  function visibleButtons() {
+    return Array.prototype.filter.call(document.querySelectorAll('button'), function (b) {
+      if (b.disabled) return false;
+      var r = b.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+  }
+
+  function moveFocus(dir) {
+    var list = visibleButtons();
+    if (!list.length) return;
+    var cur = document.activeElement;
+    if (list.indexOf(cur) < 0) { (list.filter(function (b) { return b.id === 'start' || b.id === 'again'; })[0] || list[0]).focus(); return; }
+    var a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    var best = null, bestScore = Infinity;
+    list.forEach(function (b) {
+      if (b === cur) return;
+      var r = b.getBoundingClientRect(), dx = r.left + r.width / 2 - ax, dy = r.top + r.height / 2 - ay;
+      var along = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
+      var across = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+      if (along <= 1) return;
+      var score = along + across * 2; // prefer straight ahead over off to the side
+      if (score < bestScore) { bestScore = score; best = b; }
+    });
+    if (best) best.focus();
+  }
+
+  // In the lobby, Start has the focus so OK just works; the arrows reach the airport and length.
+  var focusedFor = null;
+  setInterval(function () {
+    if (!latest || latest.phase === focusedFor) return;
+    focusedFor = latest.phase;
+    if (latest.phase === 'lobby' && !$('#start').disabled) $('#start').focus();
+  }, 500);
 
   Game.connect('', {
     state: render,
     frame: onFrame,
     crash: onCrash,
     touchdown: onTouchdown,
+    event: onEvent,
+    best: onBest,
     connection: function (up) { $('#offline').hidden = up; },
   });
 })();

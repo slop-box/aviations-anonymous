@@ -109,6 +109,11 @@ body {
   position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center;
   padding: 0.4em 1em; background: rgba(8, 12, 22, 0.78); font-size: 0.9em;
 }
+.rwy-status { position: absolute; left: 1em; bottom: 1em; z-index: 3; font: 800 0.8em ui-monospace, Menlo, Consolas, monospace; }
+.rs { margin-top: 0.3em; padding: 0.25em 0.7em; border-radius: 6px; background: rgba(10, 14, 20, 0.8); border-left: 0.4em solid currentColor; }
+.rs-free { color: #3ddc97; }
+.rs-landing { color: #ffd166; }
+.rs-occupied { color: #ff6b6b; }
 .airport-name { font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; color: var(--pilot); }
 .traffic { flex: 1 1 auto; text-align: center; color: var(--muted); }
 .clock { font-weight: 900; color: var(--controller); font-variant-numeric: tabular-nums; }
@@ -280,6 +285,37 @@ body.flying .session-line { display: none; }
 .c-grid dd { margin: 0; padding: 2px 0; font-weight: 800; font-variant-numeric: tabular-nums; }
 .c-grid dd.big { font-size: 1.3rem; color: var(--pilot); }
 .c-grid dd.bad { color: var(--warn); }
+/* Pinned strip, tabs and the flight list. */
+.pins-bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; padding: 6px 0; background: var(--bg, #10141b); }
+.pins-label { font-size: 0.7rem; font-weight: 900; letter-spacing: 0.1em; color: var(--muted); margin-right: 8px; }
+.pins { display: flex; overflow-x: auto; flex: 1 1 auto; min-height: 2.2rem; align-items: center; }
+.pins .chip { margin-bottom: 0; flex: 0 0 auto; }
+.tabs { display: flex; margin: 4px 0 10px; border-bottom: 2px solid var(--line); }
+.tab {
+  flex: 1 1 0; padding: 0.6rem 0; border: 0; background: none; color: var(--muted);
+  font: 800 1rem system-ui, sans-serif; border-bottom: 3px solid transparent; margin-bottom: -2px;
+}
+.tab.on { color: var(--controller); border-bottom-color: var(--controller); }
+.flight-list { list-style: none; margin: 0; padding: 0; }
+.flight-list li {
+  display: flex; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line);
+  font: 700 0.9rem ui-monospace, Menlo, Consolas, monospace;
+}
+.flight-list .fl-star { border: 0; background: none; color: var(--muted); font-size: 1.4rem; padding: 0 10px 0 0; }
+.flight-list .fl-star.on { color: var(--pilot); }
+.flight-list .fl-f { width: 3.4rem; font-size: 1.15rem; font-weight: 900; color: var(--controller); }
+.flight-list li.ai .fl-f { color: #7cf3ff; }
+.flight-list .fl-what { flex: 1 1 auto; color: var(--text); }
+.flight-list .fl-who { color: var(--pilot); font-size: 0.75rem; margin-left: 6px; }
+.pin-btn {
+  margin-left: 10px; padding: 0.3rem 0.7rem; border-radius: 8px; border: 2px solid var(--pilot);
+  background: none; color: var(--pilot); font: 900 0.85rem system-ui, sans-serif;
+}
+.pin-btn.on { background: var(--pilot); color: #1a1300; }
+.c-pinned { margin: 0 0 6px; font-size: 0.85rem; color: var(--pilot); font-weight: 700; }
+.rw-free { color: #3ddc97; }
+.rw-landing { color: #ffd166; }
+.rw-occupied { color: #ff6b6b; }
 .tower-h { margin: 1.2rem 0 0.4rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .timetable { width: 100%; border-collapse: collapse; font: 700 0.9rem ui-monospace, Menlo, Consolas, monospace; }
 .timetable td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
@@ -334,3 +370,150 @@ body.flying .session-line { display: none; }
 .scroll-hint .btn { width: auto; display: inline-block; }
 body.flying.scroll-mode { overflow: auto; min-height: 200vh; }
 body.flying.locked { overflow: hidden; }
+
+/* On the ground the stick only steers. */
+.mode-taxi .stick-label, .mode-parked .stick-label { visibility: hidden; }
+.mode-taxi .hud-status, .mode-parked .hud-status { color: #ffd166; }
+
+/* ---------- phase 6: session length, near-misses, crash drama, end screen ---------- */
+
+.length-pick { display: flex; gap: 0.5em; justify-content: center; margin: 0.6em 0; }
+.len-btn {
+  font: inherit; font-weight: 800; padding: 0.4em 1em; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--muted); border: 2px solid currentColor;
+}
+.len-btn.chosen { color: var(--controller); background: rgba(255, 255, 255, 0.06); }
+.len-btn:focus { outline: 3px solid #ffd166; }
+.clock.ending { color: #ff5d5d; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0.35; } }
+.callout.near { color: #ff5d5d; animation: blink 0.5s steps(2) 4; }
+
+.replay.shake { animation: shake 0.12s linear infinite; }
+.replay.boom { animation: boom 0.6s ease-out 1, shake 0.08s linear 8; }
+@keyframes shake {
+  0% { transform: translate(0, 0); } 25% { transform: translate(-6px, 3px); }
+  50% { transform: translate(5px, -4px); } 75% { transform: translate(-3px, -5px); } 100% { transform: translate(0, 0); }
+}
+@keyframes boom { 0% { filter: brightness(4) saturate(2); } 100% { filter: none; } }
+
+.tv-over { position: fixed; top: 0; left: 0; right: 0; bottom: 0; overflow: auto; padding: 4vh 6vw; text-align: center; }
+.over-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6em 1.6em; margin: 1em 0; }
+.stat b { display: block; font-size: 2.4em; font-weight: 900; color: var(--controller); line-height: 1; }
+.stat span { font-size: 0.8em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.phone .stat b { font-size: 1.8rem; }
+.over-h { margin: 1em 0 0.3em; color: #ff5d5d; }
+.over-crashes { list-style: none; padding: 0; margin: 0 auto 1.2em; max-width: 50em; text-align: left; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85em; }
+.over-crashes li { padding: 0.2em 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+
+/* ---------- phase 7: scores and commendations ---------- */
+
+.team-score { margin-right: 1em; font-weight: 900; color: var(--pilot); font-variant-numeric: tabular-nums; }
+.tv-over { display: flex; flex-direction: column; }
+.over-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
+.over-head .title { margin: 0; }
+.team-total { margin: 0; font-size: 1.2em; color: var(--muted); }
+.team-total b { font-size: 2em; color: var(--controller); font-variant-numeric: tabular-nums; }
+.over-cols { display: flex; gap: 2em; margin-top: 1em; text-align: left; min-height: 0; flex: 1 1 auto; }
+.over-board { flex: 1 1 50%; }
+.over-side { flex: 1 1 50%; display: flex; flex-direction: column; gap: 1em; }
+.board { width: 100%; border-collapse: collapse; font-size: 1em; }
+.board td { padding: 0.25em 0.5em; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.board tr.pilot td:nth-child(3) { color: var(--pilot); }
+.board tr.controller td:nth-child(3) { color: var(--controller); }
+.board td:nth-child(4) { color: #ffd166; }
+.board td.num { text-align: right; font-weight: 900; font-variant-numeric: tabular-nums; }
+.neg { color: #ff6b6b !important; }
+.pos { color: #3ddc97; }
+.best { position: relative; height: 14em; background: #000; border-radius: 8px; overflow: hidden; }
+.best canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.best-title { position: absolute; top: 0.4em; left: 0; right: 0; margin: 0; text-align: center; font-weight: 900; color: #ff5d5d; text-shadow: 0 0.08em 0 #000; }
+.best-text { position: absolute; bottom: 0.4em; left: 0.5em; right: 0.5em; margin: 0; text-align: center; font-size: 0.8em; font-weight: 700; text-shadow: 0 0.08em 0 #000, 0 0 0.3em #000; }
+.highlights { display: flex; flex-wrap: wrap; gap: 0.6em; }
+.hl { flex: 1 1 30%; padding: 0.4em 0.7em; border-radius: 8px; background: rgba(255, 255, 255, 0.05); }
+.hl-title { display: block; font-size: 0.7em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.hl b { display: block; font-size: 1.1em; }
+.hl-detail { font-size: 0.75em; color: #ffd166; }
+.tv-over .over-stats { font-size: 0.7em; }
+.tv-over .btn { align-self: center; }
+
+.my-score { font-size: 1.1rem; color: var(--muted); }
+.my-score b { font-size: 2.6rem; color: var(--controller); vertical-align: middle; }
+.breakdown { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.breakdown td { padding: 0.2rem 0.3rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.breakdown td:nth-child(2), .breakdown td:nth-child(3) { text-align: right; white-space: nowrap; }
+.commend-h { margin: 1.2rem 0 0; }
+.commend-list { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
+.commend {
+  font: inherit; font-weight: 800; text-align: left; padding: 0.7rem 0.9rem; border-radius: 10px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.05); color: #fff; border: 2px solid transparent;
+}
+.commend.pilot { border-left: 6px solid var(--pilot); }
+.commend.controller { border-left: 6px solid var(--controller); }
+.commend.chosen { border-color: #ffd166; color: #ffd166; background: rgba(255, 209, 102, 0.1); }
+
+/* ---------- phase 8: airports, wind, closures ---------- */
+
+.airport-pick { display: flex; flex-direction: column; gap: 0.4em; margin: 0.6em 0; text-align: left; }
+.tv .airport-pick { flex-direction: row; }
+.ap-btn {
+  flex: 1 1 0; font: inherit; padding: 0.5em 0.8em; border-radius: 10px; cursor: pointer; text-align: left;
+  background: rgba(255, 255, 255, 0.04); color: var(--muted); border: 2px solid rgba(255, 255, 255, 0.15);
+}
+.ap-btn b { display: block; color: #fff; }
+.ap-btn span { display: block; font-size: 0.75em; }
+.ap-btn.chosen { border-color: var(--controller); background: rgba(255, 255, 255, 0.08); }
+.ap-btn.chosen b { color: var(--controller); }
+.ap-btn:focus { outline: 3px solid #ffd166; }
+.wind { margin-left: 1.2em; font-weight: 900; color: #cfe8ff; font-variant-numeric: tabular-nums; }
+.rs-closed { color: #ff3b3b; background: rgba(60, 0, 0, 0.85); }
+.rw-closed { color: #ff3b3b; font-weight: 800; }
+.ap-wind { margin: 0.4rem 0; font-weight: 700; color: #cfe8ff; font-size: 0.9rem; }
+
+/* ---------- phase 9: cockpit panel, dials, how to play, TV focus ---------- */
+
+/* The deck as a real instrument panel: brushed dark metal, an engraved edge and four screws. */
+.ck-deck {
+  position: relative;
+  background:
+    radial-gradient(circle at 8px 8px, #6b7482 2px, #2b313c 3px, transparent 4px),
+    radial-gradient(circle at calc(100% - 8px) 8px, #6b7482 2px, #2b313c 3px, transparent 4px),
+    radial-gradient(circle at 8px calc(100% - 8px), #6b7482 2px, #2b313c 3px, transparent 4px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), #6b7482 2px, #2b313c 3px, transparent 4px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px),
+    linear-gradient(#3a414d, #232831 40%, #1a1e25);
+  border-top: 4px solid #0b0e13;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -2px 6px rgba(0, 0, 0, 0.5);
+}
+.ck-dials { flex: 0 0 auto; height: 94%; aspect-ratio: 1 / 1; margin: 0 6px; }
+.thr-label, .gear-text, .ck-rwy label { text-shadow: 0 1px 0 #000; }
+.gear-lever { box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7); }
+.abort { box-shadow: 0 3px 0 #2a0707, 0 0 0 3px #0b0e13; }
+.abort:active { transform: translateY(2px); box-shadow: 0 1px 0 #2a0707, 0 0 0 3px #0b0e13; }
+/* Narrow phones: the dials give way to the controls. */
+@media (max-width: 640px) { .ck-dials { display: none; } }
+
+.help-btn {
+  width: 1.8rem; height: 1.8rem; border-radius: 50%; border: 2px solid currentColor; padding: 0;
+  background: rgba(10, 14, 20, 0.7); color: #cfe8ff; font: 900 0.95rem system-ui, sans-serif; cursor: pointer;
+}
+.ck-help { position: absolute; top: 6px; right: 8px; z-index: 3; }
+.pins-bar .help-btn { margin-left: auto; flex: 0 0 auto; }
+.btn-ghost { background: transparent; color: var(--muted); border: 2px solid rgba(255, 255, 255, 0.2); margin-top: 0.5rem; }
+
+.howto {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 20; overflow: auto;
+  background: rgba(6, 10, 18, 0.94); display: flex; align-items: flex-start; justify-content: center; padding: 1rem;
+}
+.howto-box { max-width: 34rem; width: 100%; }
+.howto h2 { margin: 0.4rem 0; }
+.howto ol, .howto ul { padding-left: 1.3rem; margin: 0.3rem 0 0.8rem; line-height: 1.4; }
+.howto li { margin-bottom: 0.35rem; }
+.pilot-ink { color: var(--pilot); }
+.controller-ink { color: var(--controller); }
+/* Sideways cockpit: two columns so it fits without much scrolling. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .howto-box { max-width: none; columns: 2; column-gap: 2rem; font-size: 0.85rem; }
+  .howto-box section, .howto-box .btn { break-inside: avoid; }
+}
+
+.tv button:focus { outline: 4px solid #ffd166; outline-offset: 3px; }
