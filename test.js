@@ -194,7 +194,7 @@ async function main() {
     await holdUntil(phones[1], { turn: 0, pitch: -0.33, gear: true }, () => tv.planes.some((q) => q.id === bobPlane.id && q.a === 0), 15000);
     await until(() => tv.planes.some((q) => q.id === bobPlane.id && (q.m === 'rollout' || q.m === 'taxi')), 'Bob to land');
     await until(() => phones[1].touchdown, 'Bob to hear how it went');
-    assert.equal(tv.latest.runways[1].status, 'occupied', 'a plane rolling out occupies the runway');
+    await until(() => tv.latest.runways[1].status === 'occupied', 'a plane rolling out to occupy the runway');
     assert.equal(phones[1].touchdown.flight, bobPlane.f);
     assert.equal(phones[1].touchdown.grade, 'hard', 'no flare is a hard landing');
     assert.deepEqual(phones[1].touchdown.why, ['too steep', 'tailwind'], '09R lands with the wind behind it');
