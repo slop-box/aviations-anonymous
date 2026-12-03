@@ -10,6 +10,7 @@ const assert = require('assert');
 const PORT = 3987;
 const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ROOM = null; // the room the test plays in, created once the server is up
 
 function get(p) {
   return new Promise((resolve, reject) => {
@@ -29,14 +30,14 @@ function act(type, data = {}) {
       res.on('end', () => resolve(JSON.parse(body)));
     });
     req.on('error', reject);
-    req.end(JSON.stringify(Object.assign({ type }, data)));
+    req.end(JSON.stringify(Object.assign({ type, room: ROOM }, data)));
   });
 }
 
 // Opens the WebSocket (Node's own client) and keeps the latest state and plane frame it received.
-function watch(query = '') {
+function watch(query = '?tv=1') {
   const w = { latest: null, planes: null, close: () => sock.close(), send: (m) => sock.send(JSON.stringify(m)) };
-  const sock = new WebSocket(BASE.replace('http', 'ws') + '/ws' + query);
+  const sock = new WebSocket(BASE.replace('http', 'ws') + '/ws' + query + '&room=' + ROOM);
   sock.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'state') w.latest = m;
@@ -44,6 +45,7 @@ function watch(query = '') {
     if (m.t === 'crash') w.crash = m;
     if (m.t === 'touchdown') w.touchdown = m;
     if (m.t === 'event') w.event = m;
+    if (m.t === 'gone') w.gone = m;
   };
   return w;
 }
@@ -71,6 +73,13 @@ async function main() {
     assert.ok((await get('/qr.svg?u=' + encodeURIComponent('https://game.example.com/'))).body.startsWith('<svg'));
     assert.equal((await get('/qr.svg?u=javascript:alert(1)')).status, 400);
 
+    // Rooms: no room yet, then the TV opens one and it's listed.
+    assert.deepEqual(JSON.parse((await get('/rooms')).body), { rooms: [] });
+    const created = await act('create', { tv: true });
+    assert.ok(/^[A-Z]{4}$/.test(created.room) && created.host, 'a 4-letter room with a host secret');
+    ROOM = created.room;
+    assert.deepEqual(JSON.parse((await get('/rooms')).body), { rooms: [ROOM] });
+    assert.equal((await act('join', { room: 'ZZZZ', key: 'x'.repeat(20), name: 'Lost' })).ok, false, 'no such room');
     const tv = watch();
     global.lastPlanes = () => tv.planes || [];
     const names = ['Ann', 'Bob', 'Cat', 'Dan', 'Eve'];
@@ -237,6 +246,27 @@ async function main() {
     await act('end');
     await until(() => tv.latest.phase === 'lobby', 'back to the lobby');
     assert.equal(tv.latest.players.find((p) => p.name === 'Ann').team, 'pilot', 'teams are kept after a session');
+
+    // Rooms: a second room is a separate game, a phone can leave, and only the host closes a room.
+    const ROOM1 = ROOM;
+    const other = await act('create', { tv: true });
+    ROOM = other.room;
+    const tv2 = watch();
+    watchers.push(tv2);
+    await until(() => tv2.latest && tv2.latest.room === other.room, 'the second room');
+    assert.equal(tv2.latest.players.length, 0, 'a new room starts empty');
+    assert.equal(JSON.parse((await get('/rooms')).body).rooms.length, 2);
+    ROOM = ROOM1;
+    assert.ok((await act('leave', { key: keys[3] })).ok);
+    await until(() => !tv.latest.players.some((p) => p.id === ids[3]), 'a player who left to drop off the list');
+    assert.equal((await act('close', { host: other.host })).ok, false, "another room's secret can't close this one");
+    assert.ok((await act('close', { host: created.host })).ok);
+    await until(() => phones[0].gone, 'phones to hear the room closed');
+    assert.deepEqual(JSON.parse((await get('/rooms')).body), { rooms: [other.room] });
+    assert.equal((await act('team', { key: keys[0], team: 'pilot' })).ok, false, 'a closed room takes no actions');
+    const late2 = watch(); // connecting to a closed room is told it's gone
+    watchers.push(late2);
+    await until(() => late2.gone, 'a closed room to say it is gone');
 
     console.log('PASS');
   } catch (e) {

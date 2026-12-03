@@ -14,8 +14,8 @@ Status: in development, live on Slop Box as a beta. Started from `slop-box/game-
 npm start
 ```
 
-- On your computer, open `http://localhost:3000/tv`.
-- On your phone (same Wi-Fi), open `http://<your-computer's-ip>:3000/` or scan the QR code on the TV page.
+- On your computer, open `http://localhost:3000/tv` and press **Open a room**.
+- On your phone (same Wi-Fi), open `http://<your-computer's-ip>:3000/` and enter the room code, or scan the QR code on the TV page.
 
 There's nothing to install: the game has no dependencies. Run `npm test` before pushing. The publish workflow runs it too, and won't publish if it fails.
 
@@ -39,7 +39,8 @@ The game is in the hub's `games.json`, `docker-compose.yml` and `proxy/Caddyfile
 The full rules are in [GAME_CONTRACT.md](https://github.com/slop-box/slopboxhub/blob/main/GAME_CONTRACT.md).
 
 - **Server:** listens on `$PORT` (default 3000), serves phones at `/` and the TV at `/tv`, and answers `GET /healthz`.
-- **URLs:** the join QR code uses the address the TV opened (`location.origin`), so it shows `https://aviations-anonymous.<domain>` behind Slop Box. Set `PUBLIC_URL` to override it.
+- **Rooms:** the TV opens a room with a 4-letter code, and one server runs several rooms at once. `GET /rooms` lists the open codes, `/?room=<code>` joins a room, and `/tv?new=1` opens a new one straight away. Every screen has a **Leave room** button back to the Slop Box page. On the TV it closes the room for everyone. A room also closes 10 minutes after its last TV goes away (`ROOM_GRACE_SEC` changes that).
+- **URLs:** the join QR code uses the address the TV opened (`location.origin`), so it shows `https://aviations-anonymous.<domain>/?room=<code>` behind Slop Box. Set `PUBLIC_URL` to override it.
 - **Live updates:** server-sent events (`/events`), with actions sent as `POST /action`. Phones reconnect on their own after locking.
 - **Docker:** non-root, the Watchtower label, and a healthcheck.
 - **TV browsers:** the browser code avoids newer JavaScript and CSS, so older TV browsers (e.g. LG webOS 6) work.

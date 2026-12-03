@@ -12,6 +12,7 @@ const path = require('path');
 const PORT = 3989;
 const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ROOM = null; // the room the test plays in, created once the server is up
 
 function act(type, data = {}) {
   return new Promise((resolve, reject) => {
@@ -21,13 +22,13 @@ function act(type, data = {}) {
       res.on('end', () => resolve(JSON.parse(body)));
     });
     req.on('error', reject);
-    req.end(JSON.stringify(Object.assign({ type }, data)));
+    req.end(JSON.stringify(Object.assign({ type, room: ROOM }, data)));
   });
 }
 
 function open(key) {
   const w = { latest: null, planes: [] };
-  w.sock = new WebSocket(BASE.replace('http', 'ws') + '/ws' + (key ? '?key=' + key : ''));
+  w.sock = new WebSocket(BASE.replace('http', 'ws') + '/ws?room=' + ROOM + (key ? '&key=' + key : '&tv=1'));
   w.sock.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'state') w.latest = m;
@@ -50,6 +51,7 @@ async function main() {
   const socks = [];
   try {
     for (let i = 0; i < 40; i++) { try { await act('nothing'); break; } catch (e) { await sleep(100); } }
+    ROOM = (await act('create', { tv: true })).room;
     const tv = open();
     socks.push(tv);
     const keys = ['r1', 'r2', 'r3', 'r4'].map((k) => k.padEnd(20, 'y'));

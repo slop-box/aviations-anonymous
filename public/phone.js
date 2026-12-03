@@ -1,4 +1,4 @@
-// Phone page: join with a name, pick pilot or controller, then play.
+// Phone page: join a room with its code and a name, pick pilot or controller, then play.
 (function () {
   'use strict';
   var $ = Game.$;
@@ -8,6 +8,8 @@
   if (!key) { key = Game.randomKey(); Game.store.set('key', key); }
   var myId = null;
   var latest = null;
+  var room = null;  // code of the room this phone is in
+  var conn = null;  // its live-update connection
 
   function render() {
     var s = latest;
@@ -19,6 +21,7 @@
     $('#over').hidden = !over;
     $('#playing').hidden = !me || inLobby || over;
     if (!me) return;
+    Array.prototype.forEach.call(document.querySelectorAll('.room-label'), function (el) { el.textContent = s.room; });
     if (over) {
       document.body.classList.remove('flying');
       renderOver(s, me);
@@ -138,20 +141,81 @@
   });
   $('#howto-ok').addEventListener('click', function () { $('#howto').hidden = true; });
 
-  function join(name) {
-    return Game.act('join', { key: key, name: name }).then(function (out) {
+  // ---------- rooms ----------
+
+  function enter(code, name) {
+    return Game.act('join', { room: code, key: key, name: name }).then(function (out) {
       myId = out.id;
+      room = code;
+      Game.setRoom(code);
+      Game.store.set('room', code);
       Game.store.set('name', name);
+      if (conn) conn.close();
+      latest = null;
+      conn = Game.connect('?room=' + code + '&key=' + encodeURIComponent(key), handlers);
       render();
     });
   }
+
+  // The room closed (its TV left). Back to the join screen, keeping the name.
+  function left(info) {
+    if (conn) conn.close();
+    room = myId = latest = conn = null;
+    Game.setRoom(null);
+    Game.store.set('room', '');
+    Game.clearFromUrl('room');
+    document.body.classList.remove('flying');
+    $('#crash').hidden = $('#howto').hidden = true;
+    $('#code').value = '';
+    showCodeBox();
+    $('#join-error').textContent = (info && info.message ? info.message + ' ' : '') + 'Enter a new room code to play again.';
+    render();
+  }
+
+  // Leave room: out of this room, and back to the Slop Box page.
+  Array.prototype.forEach.call(document.querySelectorAll('.leave-btn'), function (b) {
+    b.addEventListener('click', function () {
+      var go = function () {
+        Game.store.set('room', '');
+        var hub = Game.hubUrl();
+        if (hub === '/') left(); else location.href = hub;
+      };
+      if (conn) conn.close();
+      Game.act('leave', { key: key }).then(go, go);
+    });
+  });
+
+  $('#code').addEventListener('input', function () {
+    var v = this.value.toUpperCase().replace(/[^A-Z]/g, '');
+    if (v !== this.value) this.value = v;
+  });
+
+  // A code from a link (the TV's QR code, or Slop Box's Join Room) needs no typing: the code box
+  // steps aside for "Joining room ABCD", and only the name is asked for.
+  function showCodeFromLink(code) {
+    $('#code').value = code;
+    $('#link-code').textContent = code;
+    $('#room-from-link').hidden = false;
+    $('#code-label').hidden = $('#code').hidden = true;
+  }
+  function showCodeBox() {
+    $('#room-from-link').hidden = true;
+    $('#code-label').hidden = $('#code').hidden = false;
+  }
+  $('#other-room').addEventListener('click', function () {
+    $('#code').value = '';
+    showCodeBox();
+    $('#code').focus();
+  });
 
   function showError(err) { $('#lobby-error').textContent = err.message; }
 
   $('#join-form').addEventListener('submit', function (e) {
     e.preventDefault();
+    var code = Game.cleanCode($('#code').value);
+    if (!code) { $('#join-error').textContent = 'Enter the 4-letter room code from the TV'; return; }
     $('#join-error').textContent = '';
-    join($('#name').value).catch(function (err) { $('#join-error').textContent = err.message; });
+    enter(code, $('#name').value).catch(function (err) { $('#join-error').textContent = err.message; });
   });
 
   ['pilot', 'controller'].forEach(function (team) {
@@ -169,9 +233,6 @@
     Game.act('start', { key: key }).catch(showError);
   });
 
-  // Rejoin automatically after a reload, using the saved name.
-  var savedName = Game.store.get('name');
-  if (savedName) { $('#name').value = savedName; join(savedName).catch(function () {}); }
 
   function myTeam() {
     var me = latest && myId && latest.players.filter(function (p) { return p.id === myId; })[0];
@@ -218,8 +279,9 @@
     crashTimer = setInterval(tickDown, 250);
   }
 
-  var conn = Game.connect('?key=' + encodeURIComponent(key), {
+  var handlers = {
     state: function (s) {
+      if (!room || s.room !== room) return; // a late message from a room this phone just left
       if (s.phase !== 'over') myCommends = null;
       latest = s;
       render();
@@ -234,8 +296,30 @@
       else if (e.pilot === myId) Cockpit.event(e);
     },
     connection: function (up) { $('#offline').hidden = up; },
-  });
-  Cockpit.init(conn.send, key);
+    gone: left,
+  };
+  Cockpit.init(function (obj) { if (conn) conn.send(obj); }, key);
   Tower.key = key;
+
+  // The code comes from the link (?room=), or else the room this phone was in last. A phone that
+  // knows its name joins straight away; without a name it waits on the name box.
+  var urlCode = Game.roomFromUrl();
+  var savedCode = Game.cleanCode(Game.store.get('room'));
+  var savedName = Game.store.get('name') || '';
+  $('#code').value = urlCode || savedCode;
+  $('#name').value = savedName;
+  if (urlCode) showCodeFromLink(urlCode);
+  var autoCode = urlCode || savedCode;
+  if (savedName && autoCode) {
+    enter(autoCode, savedName).catch(function (err) {
+      Game.store.set('room', '');
+      $('#code').value = '';
+      showCodeBox();
+      if (urlCode) $('#join-error').textContent = err.message; // a link to a room that has closed
+      render();
+    });
+  } else if (urlCode) {
+    $('#name').focus();
+  }
   render();
 })();

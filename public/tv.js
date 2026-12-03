@@ -1,8 +1,12 @@
-// TV page: lobby with the join QR code and teams, then the whole airport from above.
+// TV page: a title screen that opens a room, the lobby with the join QR code and teams, then the
+// whole airport from above.
 (function () {
   'use strict';
   var $ = Game.$;
   var shownUrl = null;
+  var room = null;      // code of the room this TV shows
+  var conn = null;      // its live-update connection
+  var opening = false;
   var latest = null;
   var canvas = $('#map');
   var map = AirportMap.create(canvas);
@@ -20,14 +24,21 @@
   }
 
   function render(s) {
+    if (!room) return; // a late message from a room this TV just left
     latest = s;
-    // Behind Slop Box this is https://<id>.<domain>/, the same address the TV opened.
-    var joinUrl = (s.publicUrl || location.origin) + '/';
+    // Behind Slop Box this is https://<id>.<domain>/, the same address the TV opened. The QR code
+    // links straight into this room.
+    var base = (s.publicUrl || location.origin) + '/';
+    var joinUrl = base + '?room=' + s.room;
     if (joinUrl !== shownUrl) {
       shownUrl = joinUrl;
       $('#qr').src = '/qr.svg?u=' + encodeURIComponent(joinUrl);
-      $('#join-url').textContent = joinUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      $('#join-url').textContent = base.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      $('#room-code').textContent = s.room;
+      $('#session-room').textContent = 'ROOM ' + s.room;
     }
+
+    $('#title').hidden = true;
 
     var lobby = s.phase === 'lobby';
     var over = s.phase === 'over';
@@ -272,6 +283,80 @@
   $('#start').addEventListener('click', function () { Sound.unlock(); start(); });
   $('#again').addEventListener('click', function () { overShown = false; best = null; $('#best').hidden = true; end(); });
   $('#end').addEventListener('click', end);
+  // ---------- rooms ----------
+
+  // The room survives a refresh of this tab (sessionStorage), but a new tab starts at the title.
+  // host is the room's secret from 'create', which lets this TV close it with "Leave room".
+  var session = {
+    get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* fine */ } },
+  };
+
+  function showTitle(msg) {
+    if (conn) conn.close();
+    room = conn = latest = null;
+    shownUrl = null;
+    Game.setRoom(null);
+    session.set('room', '');
+    session.set('host', '');
+    Game.clearFromUrl('room');
+    if (replay) { replay = null; $('#replay').hidden = true; }
+    overShown = false; best = null; $('#best').hidden = true;
+    $('#lobby').hidden = $('#playing').hidden = $('#over').hidden = true;
+    $('#offline').hidden = true;
+    $('#title').hidden = false;
+    $('#title-msg').textContent = msg || '';
+    focusedFor = null;
+    $('#open-room').focus();
+  }
+
+  function openRoom() {
+    if (opening) return;
+    opening = true;
+    $('#title-msg').textContent = '';
+    Sound.unlock();
+    Game.act('create', { tv: true })
+      .then(function (out) { session.set('host', out.host); enterRoom(out.room); })
+      .catch(function (err) { $('#title-msg').textContent = err.message; })
+      .then(function () { opening = false; });
+  }
+  $('#open-room').addEventListener('click', openRoom);
+
+  // Also used for a second screen on the same room: /tv?room=ABCD skips the title screen.
+  function enterRoom(code) {
+    room = code;
+    Game.setRoom(code);
+    session.set('room', code);
+    Game.clearFromUrl('new');
+    conn = Game.connect('?room=' + code + '&tv=1', {
+      state: render,
+      frame: onFrame,
+      crash: onCrash,
+      touchdown: onTouchdown,
+      event: onEvent,
+      best: onBest,
+      connection: function (up) { $('#offline').hidden = up; },
+      gone: function (info) { showTitle((info && info.message) || 'That room has closed.'); },
+    });
+  }
+
+  // Leave room: close it for everyone (phones go back to their join screen), then go to Slop Box.
+  // A second screen on the room (/tv?room=) has no host secret, so it only leaves.
+  function leave() {
+    var host = session.get('host');
+    var code = room;
+    var go = function () {
+      var hub = Game.hubUrl(); // on its own there's no Slop Box page: back to the title screen
+      showTitle();
+      if (hub !== '/') location.href = hub;
+    };
+    if (conn) conn.close();
+    if (code && host) Game.act('close', { room: code, host: host }).then(go, go); else go();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.leave-btn'), function (b) {
+    b.addEventListener('click', leave);
+  });
+
   // TV remotes send Enter (keyCode 13) for OK. In the lobby it starts the session.
   // OK on a focused button presses it (the browser does that); OK with nothing focused starts.
   // The arrows move between the buttons on screen, nearest first in that direction.
@@ -281,6 +366,7 @@
     if (dir) { e.preventDefault(); moveFocus(dir); return; }
     if (!(e.keyCode === 13 || e.key === 'Enter')) return;
     if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
+    if (!room) { openRoom(); return; }
     if (latest && latest.phase === 'lobby') { Sound.unlock(); start(); }
   });
 
@@ -296,7 +382,7 @@
     var list = visibleButtons();
     if (!list.length) return;
     var cur = document.activeElement;
-    if (list.indexOf(cur) < 0) { (list.filter(function (b) { return b.id === 'start' || b.id === 'again'; })[0] || list[0]).focus(); return; }
+    if (list.indexOf(cur) < 0) { (list.filter(function (b) { return b.id === 'start' || b.id === 'again' || b.id === 'open-room'; })[0] || list[0]).focus(); return; }
     var a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     var best = null, bestScore = Infinity;
     list.forEach(function (b) {
@@ -319,13 +405,9 @@
     if (latest.phase === 'lobby' && !$('#start').disabled) $('#start').focus();
   }, 500);
 
-  Game.connect('', {
-    state: render,
-    frame: onFrame,
-    crash: onCrash,
-    touchdown: onTouchdown,
-    event: onEvent,
-    best: onBest,
-    connection: function (up) { $('#offline').hidden = up; },
-  });
+  // ?room= joins that room as a second screen; ?new=1 (Slop Box's "Start New Room") skips the title.
+  var code = Game.roomFromUrl() || Game.cleanCode(session.get('room'));
+  if (code) enterRoom(code);
+  else if (Game.wantsNewRoom()) openRoom();
+  else showTitle();
 })();

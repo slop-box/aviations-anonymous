@@ -16,6 +16,10 @@
     <h1 class="title">Aviations<br>Anonymous</h1>
     <p class="muted">Land the planes. Try not to crash too many.</p>
     <form id="join-form">
+      <!-- Shown instead of the code box when the code came from the TV's QR code or Slop Box's Join Room -->
+      <p id="room-from-link" class="room-from-link" hidden>Joining room <b id="link-code"></b> · <button id="other-room" class="link" type="button">Different room?</button></p>
+      <label for="code" id="code-label">Room code (on the TV)</label>
+      <input id="code" class="code-input" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
       <label for="name">Your name</label>
       <input id="name" maxlength="20" autocomplete="nickname" required>
       <button class="btn" type="submit">Join</button>
@@ -25,7 +29,7 @@
 
   <!-- Pick a team (lobby, or joining mid-session) -->
   <section id="lobby" hidden>
-    <p class="muted"><span id="me"></span> · <span id="lobby-note">pick your team</span></p>
+    <p class="muted"><span id="me"></span> · room <b class="room-label"></b> · <span id="lobby-note">pick your team</span></p>
     <button id="pick-pilot" class="team-card pilot" type="button">
       <span class="team-name">Pilot</span>
       <span class="team-desc">Fly the plane from your cockpit. You can't see the map, so get your runway and gate from a controller.</span>
@@ -44,6 +48,8 @@
     </div>
     <button id="start" class="btn" type="button">Start</button>
     <button class="btn btn-ghost" type="button" data-howto="any">How to play</button>
+    <!-- Every Slop Box game has this: it leaves the room and goes back to the Slop Box page -->
+    <button class="btn btn-ghost leave-btn" type="button">Leave room</button>
     <p id="lobby-error" class="error"></p>
   </section>
 
@@ -57,11 +63,12 @@
     <div id="commend-list" class="commend-list"></div>
     <p id="commend-error" class="error"></p>
     <div id="over-stats" class="over-stats"></div>
+    <button class="btn btn-ghost leave-btn" type="button">Leave room</button>
   </section>
 
   <!-- In a session -->
   <section id="playing" hidden>
-    <p class="muted session-line"><span id="play-me"></span> · <span id="clock">0:00</span></p>
+    <p class="muted session-line"><span id="play-me"></span> · room <b class="room-label"></b> · <span id="clock">0:00</span> <button class="leave-line leave-btn" type="button">Leave room</button></p>
 
     <!-- Pilot: the cockpit -->
     <div id="role-pilot" hidden>
@@ -211,6 +218,7 @@
       </ol>
     </section>
     <button id="howto-ok" class="btn" type="button">Got it</button>
+    <button class="btn btn-ghost leave-btn" type="button">Leave room</button>
   </div>
 </div>
 <div id="crash" class="crash-screen" hidden>

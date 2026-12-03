@@ -8,12 +8,24 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="tv">
+<!-- Title: Open a room creates one with a 4-letter code -->
+<main id="title" class="tv-title" hidden>
+  <h1 class="title">Aviations Anonymous</h1>
+  <p class="muted">Co-op chaos at a very busy airport.</p>
+  <button id="open-room" class="btn" type="button">Open a room</button>
+  <p id="title-msg" class="error"></p>
+  <p class="muted hint">TV remote: OK to open a room, Back twice to leave.</p>
+</main>
+
 <!-- Lobby: join QR code and the two teams -->
-<main id="lobby" class="tv-layout">
+<main id="lobby" class="tv-layout" hidden>
   <section class="tv-join">
     <img id="qr" class="qr" alt="QR code to join">
     <p class="muted">Scan to join, or open</p>
     <p id="join-url" class="join-url"></p>
+    <p class="muted room-line">and enter room <b id="room-code" class="room-code"></b></p>
+    <!-- Every Slop Box game has this: it closes the room and goes back to the Slop Box page -->
+    <button class="btn btn-ghost leave-btn" type="button">Leave room</button>
   </section>
   <section class="tv-game">
     <h1 class="title">Aviations Anonymous</h1>
@@ -44,6 +56,7 @@
   <canvas id="map" class="map"></canvas>
   <div class="tv-bar">
     <span id="airport-name" class="airport-name"></span>
+    <span id="session-room" class="session-room"></span>
     <span id="wind" class="wind"></span>
     <span id="traffic" class="traffic"></span>
     <span id="team-score" class="team-score"></span>
@@ -51,6 +64,7 @@
   </div>
   <div id="rwy-status" class="rwy-status"></div>
   <p id="callout" class="callout" hidden></p>
+  <button class="btn leave-btn session-leave" type="button">Leave room</button>
   <button id="end" class="btn end-btn" type="button">End session</button>
   <div id="replay" class="replay" hidden>
     <canvas id="replay-3d"></canvas>
@@ -81,7 +95,10 @@
     </section>
   </div>
   <div id="over-stats" class="over-stats"></div>
-  <button id="again" class="btn" type="button">Play again</button>
+  <div class="over-buttons">
+    <button id="again" class="btn" type="button">Play again</button>
+    <button class="btn btn-ghost leave-btn" type="button">Leave room</button>
+  </div>
 </main>
 
 <p id="offline" class="offline" hidden>Reconnecting…</p>

@@ -517,3 +517,19 @@ body.flying.locked { overflow: hidden; }
 }
 
 .tv button:focus { outline: 4px solid #ffd166; outline-offset: 3px; }
+
+/* ---------- rooms ---------- */
+
+.tv-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; text-align: center; padding: 4vw; }
+.tv-title .title { font-size: 3em; white-space: normal; }
+.room-line { margin: 0.4em 0 0.6em; }
+.room-code { display: block; font-size: 2.2em; font-weight: 900; letter-spacing: 0.15em; color: var(--controller); line-height: 1.1; }
+.session-room { margin-left: 1em; font-weight: 900; letter-spacing: 0.1em; color: var(--controller); }
+.tv .leave-btn { font-size: 0.7em; padding: 0.4em 1em; }
+.tv .session-leave { position: absolute; right: 9em; bottom: 1.4em; font-size: 0.6em; opacity: 0.5; z-index: 3; }
+.tv .session-leave:focus { opacity: 1; }
+.over-buttons { display: flex; gap: 1em; justify-content: center; align-items: center; }
+.room-from-link { margin: 0 0 0.8rem; }
+.link { background: none; border: 0; padding: 0; color: var(--pilot); text-decoration: underline; font: inherit; cursor: pointer; }
+.code-input { text-transform: uppercase; letter-spacing: 0.3em; font-weight: 800; }
+.leave-line { background: none; border: 0; padding: 0; margin-left: 0.4em; color: var(--muted); text-decoration: underline; font: inherit; cursor: pointer; }

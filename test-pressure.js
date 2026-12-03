@@ -147,6 +147,7 @@ function simTests() {
 const PORT = 3988;
 const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ROOM = null; // the room the test plays in, created once the server is up
 
 function act(type, data = {}) {
   return new Promise((resolve, reject) => {
@@ -156,7 +157,7 @@ function act(type, data = {}) {
       res.on('end', () => resolve(JSON.parse(body)));
     });
     req.on('error', reject);
-    req.end(JSON.stringify(Object.assign({ type }, data)));
+    req.end(JSON.stringify(Object.assign({ type, room: ROOM }, data)));
   });
 }
 
@@ -169,8 +170,9 @@ async function serverTest() {
   const socks = [];
   try {
     for (let i = 0; i < 40; i++) { try { await act('nothing'); break; } catch (e) { await sleep(100); } }
+    ROOM = (await act('create', { tv: true })).room;
     let latest = null;
-    const tv = new WebSocket(BASE.replace('http', 'ws') + '/ws');
+    const tv = new WebSocket(BASE.replace('http', 'ws') + '/ws?tv=1&room=' + ROOM);
     tv.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === 'state') latest = m; };
     socks.push(tv);
     const until = async (fn, what, ms = 5000) => {
@@ -185,7 +187,7 @@ async function serverTest() {
 
     const keys = ['k1', 'k2', 'k3', 'k4'].map((k) => k.padEnd(20, 'x'));
     for (let i = 0; i < 4; i++) {
-      const s = new WebSocket(BASE.replace('http', 'ws') + '/ws?key=' + keys[i]);
+      const s = new WebSocket(BASE.replace('http', 'ws') + '/ws?room=' + ROOM + '&key=' + keys[i]);
       socks.push(s);
       await new Promise((r) => { s.onopen = r; });
       await act('join', { key: keys[i], name: 'P' + i });
