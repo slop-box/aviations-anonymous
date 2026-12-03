@@ -72,6 +72,7 @@ function flight(seed, opts) {
   const e = runwayEnds(airport).find((x) => x.name === runway);
   sim.setRunway(pilot, runway);
   const plane = sim.planeOf(pilot);
+  if (opts.pin) sim.pin(opts.pin, plane.flight);
   const startedAt = sim.time;
   const log = { events: [], crashes: [], frames: [] };
   let path = null, look = 0, stick = {};
@@ -193,6 +194,28 @@ assert.ok([...under].some((w) => /^RWY /.test(w)) && [...under].some((w) => /^GA
   for (let t = 0; t < 40 && p.mode !== 'taxi'; t += 0.05) { sim.input('bot', land(p, e)); sim.tick(0.05, ['bot']); }
   for (let t = 0; t < 120 && p.mode !== 'parked'; t += 0.05) sim.tick(0.05, []);
   assert.equal(p.mode, 'parked', 'taxied itself in');
+}
+
+// 9. Pins: one controller per flight, AI flights can't be pinned, and parking names the controller
+// (the server swaps the two players' roles, and scores the controller's bonus).
+{
+  const f = flight(7, { pin: 'tower1' });
+  assert.equal(f.plane.mode, 'parked');
+  const parked = f.events.find((ev) => ev.type === 'parked');
+  assert.equal(parked.controller, 'tower1', 'the parked event names the controller');
+  assert.equal(parked.pilot, 'bot');
+
+  const sim = createSim(airport, { rand: seeded(8), aiStart: 1, calm: true });
+  for (let i = 0; i < 40 && !sim.planeOf('bot'); i++) sim.tick(0.05, ['bot']);
+  const fl = sim.planeOf('bot').flight;
+  assert.ok(sim.pin('c1', fl).pinned);
+  assert.ok(sim.pin('c1', fl).pinned, 'pinning your own flight again is fine');
+  assert.throws(() => sim.pin('c2', fl), /already pinned/);
+  sim.releasePins('c1');
+  assert.ok(sim.pin('c2', fl).pinned, 'free again once the controller lets go');
+  for (let i = 0; i < 400 && !sim.planes.some((q) => q.kind === 'ai'); i++) sim.tick(0.05, ['bot']);
+  const ai = sim.planes.find((q) => q.kind === 'ai');
+  assert.throws(() => sim.pin('c1', ai.flight), /AI flights/);
 }
 
 console.log('PASS taxi');

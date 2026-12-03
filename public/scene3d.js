@@ -113,7 +113,6 @@ var Scene3D = (function () {
     var material = new THREE.MeshLambertMaterial({ vertexColors: true });
     var world = null, worldFor = null;
     var planeMeshes = {}; // id -> mesh
-    var explosion = null;
 
     // Builds the airport: ground, buildings, trees and a windsock.
     function buildWorld(airport) {
@@ -151,9 +150,9 @@ var Scene3D = (function () {
         if (scale) m.scale.setScalar(scale);
         world.add(m);
       }
-      put('tower', t.x + t.w + 120, t.y + 40);
-      put('hangar', t.x - 220, t.y + 60, 0);
-      put('hangar', t.x - 220, t.y + 190, 0);
+      var tw = airport.tower || [t.x + t.w + 120, t.y + 40];
+      put('tower', tw[0], tw[1]);
+      (airport.hangars || [[t.x - 220, t.y + 60], [t.x - 220, t.y + 190]]).forEach(function (h) { put('hangar', h[0], h[1], 0); });
       airport.runways.forEach(function (r, i) { put('windsock', r.a.x + 120, r.a.y - r.width - 30 - i * 5, Math.PI / 2, 3); });
       // Trees scattered around the fields, kept off the airport itself (seeded, so all screens match).
       var seed = 11;
@@ -282,26 +281,135 @@ var Scene3D = (function () {
     }
 
     // Camera chasing plane p from behind and above, swinging slowly around it.
-    function chaseView(p, swing) {
+    // back: how far to pull out (1 normally; more to fit an explosion in).
+    function chaseView(p, swing, back) {
       var h = Game.rad(p.h) + (swing || 0);
-      var dist = 140, up = 45;
+      var dist = 140 * (back || 1), up = 45 * (back || 1);
       var px = p.x, py = Math.max(0, p.a) * FT, pz = p.y;
       camera.position.set(px - Math.sin(h) * dist, py + up, pz + Math.cos(h) * dist);
       camera.lookAt(px, py + 5, pz);
     }
 
-    // The crash fireball: a flat sprite that always faces the camera.
-    function showExplosion(x, alt, y, size) {
-      if (!explosion) {
-        var tex = new THREE.TextureLoader().load('/assets/explosion.png');
-        tex.magFilter = THREE.NearestFilter;
-        tex.colorSpace = THREE.SRGBColorSpace;
-        explosion = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, fog: false }));
-        scene.add(explosion);
+    // ---------- the explosion ----------
+    //
+    // A blast of pixel cubes, all drawn as one instanced mesh: a white-hot flash, a fireball that
+    // swells and cools from yellow to red to black, sparks, chunks of plane that tumble and bounce,
+    // a shockwave across the ground, and a column of smoke. Every cube's path is worked out from
+    // the time since the blast, so a replay always looks the same and can loop.
+    var BOOM_N = 420;
+    var boomMesh = null, boomParts = null;
+    var tmpObj = null, tmpColor = null;
+    function buildBoom() {
+      var seed = 7;
+      function r() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+      function dir(up) { // a random direction, biased upward by `up`
+        var a = r() * Math.PI * 2, z = r() * 2 - 1 + up;
+        z = Math.max(-1, Math.min(1, z));
+        var k = Math.sqrt(1 - z * z);
+        return [Math.cos(a) * k, z, Math.sin(a) * k];
       }
-      explosion.visible = size > 0;
-      explosion.position.set(x, Math.max(0, alt) * FT + size * 0.3, y);
-      explosion.scale.set(size, size, 1);
+      var parts = [];
+      var i;
+      for (i = 0; i < 18; i++) parts.push({ kind: 'flash', d: dir(0), speed: 50 + r() * 40, size: 22 + r() * 14, delay: 0, life: 0.25 });
+      for (i = 0; i < 150; i++) parts.push({ kind: 'fire', d: dir(0.25), speed: 70 + r() * 110, size: 6 + r() * 9, delay: r() * 0.15, life: 1.2 + r() * 1.0 });
+      for (i = 0; i < 60; i++) parts.push({ kind: 'spark', d: dir(0.4), speed: 110 + r() * 120, size: 1.6 + r() * 1.6, delay: 0, life: 0.5 + r() * 0.5 });
+      var hull = [[0.92, 0.93, 0.95], [0.6, 0.63, 0.68], [0.75, 0.12, 0.12], [0.25, 0.27, 0.3]];
+      for (i = 0; i < 70; i++) parts.push({ kind: 'debris', d: dir(0.55), speed: 50 + r() * 90, size: 2.5 + r() * 4, delay: 0, life: 9, spin: (r() - 0.5) * 14, color: hull[Math.floor(r() * hull.length)] });
+      for (i = 0; i < 44; i++) parts.push({ kind: 'ring', a: (i / 44) * Math.PI * 2, size: 7 + r() * 5, delay: 0.05, life: 0.9 });
+      for (i = 0; i < 78; i++) parts.push({ kind: 'smoke', d: dir(0.9), speed: 8 + r() * 12, size: 12 + r() * 10, delay: 0.25 + r() * 1.2, life: 3 + r() * 2.5, drift: (r() - 0.5) * 8, shade: 0.12 + r() * 0.2 });
+      boomParts = parts.slice(0, BOOM_N);
+      var mat = new THREE.MeshBasicMaterial({ fog: false });
+      boomMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, boomParts.length);
+      boomMesh.frustumCulled = false;
+      boomMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      tmpObj = new THREE.Object3D();
+      tmpColor = new THREE.Color();
+      scene.add(boomMesh);
+    }
+    function lerp3(a, b, k) { return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; }
+    // The fire's colour as it cools: white, yellow, orange, red, then soot.
+    function fireColor(k) {
+      var stops = [[1, 1, 0.9], [1, 0.85, 0.2], [1, 0.45, 0.05], [0.75, 0.1, 0.05], [0.12, 0.1, 0.1]];
+      var x = Math.min(0.999, Math.max(0, k)) * (stops.length - 1), j = Math.floor(x);
+      return lerp3(stops[j], stops[j + 1], x - j);
+    }
+
+    // The blast at world point (x, alt in feet, y), t seconds after it went off (t < 0 hides it).
+    // power: 1 for two planes; bigger crashes make a bigger blast.
+    function showExplosion(x, alt, y, t, power) {
+      if (!boomMesh) buildBoom();
+      boomMesh.visible = t >= 0;
+      if (t < 0) return;
+      var P = power || 1;
+      var oy = Math.max(0, alt) * FT + 4;
+      for (var i = 0; i < boomParts.length; i++) {
+        var q = boomParts[i];
+        var age = t - q.delay;
+        var px = x, py = oy, pz = y, size = 0, c = [1, 1, 1], rx = 0, ry = 0;
+        if (age >= 0 && age < q.life) {
+          var k = age / q.life;
+          if (q.kind === 'flash') {
+            var out = q.speed * age * P;
+            px += q.d[0] * out; py += q.d[1] * out; pz += q.d[2] * out;
+            size = q.size * P * (1 + age * 6) * (1 - k);
+            c = [1, 1, 1];
+          } else if (q.kind === 'fire') {
+            // Bursts out fast, slows (drag), and rises as it burns.
+            var dist = q.speed * P * (1 - Math.exp(-3.2 * age)) / 3.2;
+            px += q.d[0] * dist; pz += q.d[2] * dist;
+            py += q.d[1] * dist + age * age * 6;
+            size = q.size * P * (k < 0.2 ? 0.6 + k * 4 : 1.4 - (k - 0.2) * 0.9);
+            c = fireColor(k * 1.1);
+            rx = age * 2; ry = age * 1.3;
+          } else if (q.kind === 'spark') {
+            px += q.d[0] * q.speed * age; pz += q.d[2] * q.speed * age;
+            py += q.d[1] * q.speed * age - 30 * age * age;
+            size = q.size * (1 - k);
+            c = [1, 0.95 - k * 0.5, 0.5 - k * 0.5];
+          } else if (q.kind === 'debris') {
+            // Thrown out and up, falls, and lies where it lands.
+            var vy = q.d[1] * q.speed, g = 32;
+            var land = (vy + Math.sqrt(vy * vy + 2 * g * oy)) / g; // when it reaches the ground
+            var ta = Math.min(age, land);
+            px += q.d[0] * q.speed * ta * 0.8; pz += q.d[2] * q.speed * ta * 0.8;
+            py = Math.max(0.5, oy + vy * ta - 0.5 * g * ta * ta);
+            size = q.size * Math.min(1, P);
+            c = q.color;
+            if (age < land) { rx = age * q.spin; ry = age * q.spin * 0.7; } else { rx = land * q.spin; ry = land * q.spin * 0.7; }
+          } else if (q.kind === 'ring') {
+            // A shockwave racing across the ground, kicking up dust.
+            // A shockwave racing out level from the blast (along the ground, for a crash on it).
+            var rr = 220 * P * Math.sqrt(k);
+            px += Math.cos(q.a) * rr; pz += Math.sin(q.a) * rr;
+            size = q.size * P * (1 - k);
+            c = lerp3([1, 0.9, 0.6], [0.55, 0.5, 0.42], k);
+          } else { // smoke: billows up, spreads and drifts, fades to grey
+            var up = q.speed * age;
+            px += q.d[0] * 26 * P * Math.sqrt(age) + q.drift * age; pz += q.d[2] * 26 * P * Math.sqrt(age);
+            py += up + 6;
+            size = q.size * P * (0.6 + k * 1.6) * (k > 0.85 ? (1 - k) / 0.15 : 1);
+            var sh = q.shade + k * 0.25;
+            c = k < 0.12 ? lerp3([0.9, 0.35, 0.05], [sh, sh, sh], k / 0.12) : [sh, sh, sh * 1.05];
+            rx = age * 0.4; ry = age * 0.3;
+          }
+        }
+        tmpObj.position.set(px, py, pz);
+        tmpObj.rotation.set(rx, ry, 0);
+        tmpObj.scale.setScalar(Math.max(0.0001, size));
+        tmpObj.updateMatrix();
+        boomMesh.setMatrixAt(i, tmpObj.matrix);
+        boomMesh.setColorAt(i, tmpColor.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace));
+      }
+      boomMesh.instanceMatrix.needsUpdate = true;
+      if (boomMesh.instanceColor) boomMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Rattles the camera (after chaseView): amount in metres.
+    function shake(amount) {
+      if (!amount) return;
+      camera.position.x += (Math.random() - 0.5) * amount;
+      camera.position.y += (Math.random() - 0.5) * amount;
+      camera.position.z += (Math.random() - 0.5) * amount;
     }
 
     // Draws at `pixelHeight` real pixels; CSS scales the canvas up with image-rendering: pixelated.
@@ -320,7 +428,7 @@ var Scene3D = (function () {
     loadModels();
     return {
       render: render, setPlanes: setPlanes, cockpitView: cockpitView, chaseView: chaseView,
-      showExplosion: showExplosion, camera: camera,
+      showExplosion: showExplosion, shake: shake, camera: camera,
       ready: function () { return Object.keys(geometries).length === MODEL_NAMES.length; },
     };
   }

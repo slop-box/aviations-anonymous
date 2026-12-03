@@ -31,12 +31,20 @@
     if (inLobby) {
       document.body.classList.remove('flying');
       $('#me').textContent = me.name;
-      $('#lobby-note').textContent = s.phase === 'lobby' ? 'pick your team' : 'a session is on: pick a team to jump in';
+      var crews = s.mode !== 'coop';
+      $('#lobby-note').textContent = s.phase === 'lobby' ? (crews ? 'pick your crew and role' : 'pick your role') : 'a session is on: pick ' + (crews && !me.crew ? 'a crew and ' : '') + 'a role to jump in';
+      $('#crew-pick').hidden = !crews;
+      ['red', 'blue'].forEach(function (c) {
+        $('#pick-' + c).className = 'crew-btn ' + c + (me.crew === c ? ' chosen' : '');
+      });
       ['pilot', 'controller'].forEach(function (team) {
-        var n = s.players.filter(function (p) { return p.team === team && p.connected; }).length;
-        $('#count-' + team).textContent = n + (n === 1 ? ' player' : ' players');
+        // In teams and race, the counts are for your own crew.
+        var n = s.players.filter(function (p) { return p.team === team && p.connected && (!crews || p.crew === me.crew); }).length;
+        $('#count-' + team).textContent = n + (n === 1 ? ' player' : ' players') + (crews && me.crew ? ' in ' + Game.CREWS[me.crew] : '');
         $('#pick-' + team).className = 'team-card ' + team + (me.team === team ? ' chosen' : '');
       });
+      $('#mode-pick').hidden = s.phase !== 'lobby';
+      showMode(s.modes, s.mode);
       var lobby = s.phase === 'lobby';
       $('#problem').textContent = lobby ? (s.problem || 'Ready for takeoff') : '';
       $('#problem').className = 'problem' + (lobby && !s.problem ? ' ready' : '');
@@ -71,7 +79,11 @@
     var sc = s.scores || { players: [], team: 0 };
     var mine = sc.players.filter(function (p) { return p.id === myId; })[0];
     $('#my-score').textContent = mine ? mine.score : 0;
-    $('#my-team-total').textContent = sc.team;
+    // Teams and race: your crew's total, against the other crew's.
+    var cr = s.mode !== 'coop' && sc.crews && me.crew;
+    $('#my-team-total').textContent = cr
+      ? Game.CREWS[me.crew] + ' ' + (sc.crews[me.crew] || 0) + ' vs ' + (me.crew === 'red' ? 'Blue ' + (sc.crews.blue || 0) : 'Red ' + (sc.crews.red || 0))
+      : sc.team;
     var tb = $('#breakdown');
     tb.textContent = '';
     if (mine && s.points) {
@@ -227,6 +239,13 @@
 
   var showLength = Game.lengthPicker(showError);
   var showAirport = Game.airportPicker(showError);
+  var showMode = Game.modePicker(showError);
+  ['red', 'blue'].forEach(function (crew) {
+    $('#pick-' + crew).addEventListener('click', function () {
+      $('#lobby-error').textContent = '';
+      Game.act('crew', { key: key, crew: crew }).catch(showError);
+    });
+  });
 
   $('#start').addEventListener('click', function () {
     $('#lobby-error').textContent = '';
@@ -249,6 +268,23 @@
     } else {
       Tower.frame(f.planes);
     }
+  }
+
+  // A pinned flight parked: its pilot and controller swap roles. The next state message moves this
+  // phone to its new screen; the banner says why.
+  var swapTimer = null;
+  function showSwap(e) {
+    var nowController = e.pilot === myId;
+    var b = $('#swap-banner');
+    b.textContent = nowController ? 'PARKED! YOU\'RE A CONTROLLER NOW' : 'YOUR FLIGHT IS HOME! YOU\'RE A PILOT NOW';
+    var sub = document.createElement('span');
+    sub.textContent = nowController ? e.controllerName + ' takes the next plane. Pin a flight and bring it home.' : e.pilotName + ' takes over the tower. A plane is on its way.';
+    b.appendChild(sub);
+    b.hidden = false;
+    if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
+    Sound.chime();
+    clearTimeout(swapTimer);
+    swapTimer = setTimeout(function () { b.hidden = true; }, 4000);
   }
 
   // A crash freezes the game: say what happened and send everyone's eyes to the TV.
@@ -292,6 +328,7 @@
     crash: onCrash,
     touchdown: function (td) { if (td.pilot === myId) Cockpit.touchdown(td); },
     event: function (e) {
+      if (e.type === 'swap') { if (e.pilot === myId || e.controller === myId) showSwap(e); return; }
       if (e.type === 'nearMiss') { if (e.pilots.indexOf(myId) >= 0) Cockpit.event(e, myId); }
       else if (e.pilot === myId) Cockpit.event(e);
     },

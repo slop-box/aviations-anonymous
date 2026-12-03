@@ -185,6 +185,39 @@ var Game = (function () {
     };
   }
 
+  // The game modes, and the lobby's buttons for them (TV and phones). Returns a function that shows
+  // the current choice.
+  var MODES = {
+    coop: ['Co-op', 'Everyone together'],
+    teams: ['Teams', 'Red vs Blue, one airport'],
+    race: ['Race', 'Red vs Blue, an airport each'],
+  };
+  var CREWS = { red: 'Red', blue: 'Blue' };
+  function modePicker(onError) {
+    var box = document.getElementById('mode-pick');
+    var built = '';
+    return function (list, chosen) {
+      list = list || [];
+      if (list.join() !== built) {
+        built = list.join();
+        box.textContent = '';
+        list.forEach(function (m) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('data-mode', m);
+          var n = document.createElement('b'); n.textContent = MODES[m][0];
+          var d = document.createElement('span'); d.textContent = MODES[m][1];
+          b.appendChild(n); b.appendChild(d);
+          b.addEventListener('click', function () { act('mode', { mode: m }).catch(onError || function () {}); });
+          box.appendChild(b);
+        });
+      }
+      Array.prototype.forEach.call(box.children, function (b) {
+        b.className = 'mode-btn' + (b.getAttribute('data-mode') === chosen ? ' chosen' : '');
+      });
+    };
+  }
+
   // The end screen's numbers, as rows of big figures.
   function fillStats(el, st) {
     el.textContent = '';
@@ -210,6 +243,6 @@ var Game = (function () {
     act: act, setRoom: setRoom, connect: connect, store: store, randomKey: randomKey, $: $,
     cleanCode: cleanCode, roomFromUrl: roomFromUrl, wantsNewRoom: wantsNewRoom, clearFromUrl: clearFromUrl, hubUrl: hubUrl,
     clock: clock, rad: rad, lerpHeading: lerpHeading, timeLeft: timeLeft, lengthPicker: lengthPicker, fillStats: fillStats,
-    signed: signed, airportPicker: airportPicker,
+    signed: signed, airportPicker: airportPicker, modePicker: modePicker, MODES: MODES, CREWS: CREWS,
   };
 })();

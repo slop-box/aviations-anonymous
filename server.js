@@ -1,9 +1,10 @@
 'use strict';
 // Aviations Anonymous: a Slop Box game. Plain Node, no dependencies.
 //
-// Co-op chaos at an airport: pilots fly planes from their phones, controllers guide them using the
-// TV's overhead map and their own phones. Players pick a team in the lobby; at least half of them
-// (rounded down) must be controllers.
+// Chaos at an airport: pilots fly planes from their phones, controllers guide them using the TV's
+// overhead map and their own phones. Players pick a role in the lobby, about one controller for
+// every 2-3 pilots. When a pilot parks the flight a controller pinned, the two swap roles. The lobby
+// picks the mode: co-op, two crews sharing one airport (teams), or two crews racing at an airport each.
 //
 // Slop Box contract (GAME_CONTRACT.md in slop-box/slopboxhub):
 //   listens on $PORT · phones at / · TV at /tv · GET /healthz · URLs from location.origin
@@ -49,23 +50,38 @@ const SIM_CALM = process.env.SIM_CALM === '1';
 const LENGTHS = [20, 30];
 const SIM_LENGTH = Number(process.env.SIM_LENGTH) || 0;
 
+// Game modes, picked in the lobby:
+//   coop   everyone together at one airport (the original game)
+//   teams  two crews, Red and Blue, sharing one airport: each crew flies and controls its own planes
+//   race   two crews, each at its own copy of the airport, side by side on the TV
+const MODES = ['coop', 'teams', 'race'];
+const CREWS = ['red', 'blue'];
+const CREW_NAME = { red: 'Red crew', blue: 'Blue crew' };
+
 // A new room's game. Everything about one game lives in here, so rooms never share anything.
 function newGame() {
   return {
     phase: 'lobby',     // 'lobby', 'playing', or 'over' (the clock ran out: the end screen)
+    mode: 'coop',
     minutes: LENGTHS[0], // the session length the host picked
     stats: null,        // what happened this session, for the end screen
     commends: {},       // on the end screen: player id -> the 2 (or fewer) players they commended
     bestCrash: null,    // the most spectacular crash's replay, shown again at the end
-    players: new Map(), // public id -> { name, team: 'pilot' | 'controller' | null, streams, gone }
+    players: new Map(), // public id -> { name, team: 'pilot' | 'controller' | null, crew, streams, gone }
     airport: AIRPORTS.small,
-    sim: null,          // the flight simulation while a session is on
+    sims: [],           // while a session is on: [{ crew, sim, flightsKey }], one per airport in play
     pauseLeft: 0,       // seconds left of a crash-replay pause
     crash: null,        // the crash being replayed, for phones that connect mid-pause
-    flightsKey: '',     // which flights the last state message listed
     startedAt: null,    // Date.now() when the session started
     elapsed: 0,         // whole seconds since the session started, shown on the TV
   };
+}
+
+// The airport a crew plays at: the only one in co-op and teams, its own in a race.
+function simFor(g, crew) {
+  if (!g.sims.length) return null;
+  if (g.mode !== 'race') return g.sims[0];
+  return g.sims.find((s) => s.crew === crew) || null;
 }
 
 // Players who count for the lobby rules: connected ones. A phone that drops out stays in the list
@@ -74,58 +90,97 @@ function activePlayers(g) {
   return [...g.players.values()].filter((p) => p.streams > 0 && !p.gone);
 }
 
-// Why the session can't start yet, or null when it can. Shown on the TV and on phones.
-function startProblem(g) {
-  const active = activePlayers(g);
-  const undecided = active.filter((p) => !p.team);
-  if (undecided.length) {
-    return undecided.length === 1 ? `Waiting for ${undecided[0].name} to pick a team` : `Waiting for ${undecided.length} players to pick a team`;
-  }
-  const n = active.length;
-  if (n < MIN_PLAYERS) return `Need ${MIN_PLAYERS - n} more player${MIN_PLAYERS - n === 1 ? '' : 's'}`;
-  const controllers = active.filter((p) => p.team === 'controller').length;
-  const needed = Math.floor(n / 2);
-  if (controllers < needed) {
-    const short = needed - controllers;
-    return `Need ${short} more controller${short === 1 ? '' : 's'}: at least half the players must be controllers`;
-  }
-  if (controllers === n) return 'Need at least one pilot';
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+
+// About one controller for every 2 or 3 pilots: an even split made controlling too easy.
+function controllerRange(n) {
+  return [Math.max(1, Math.floor(n / 4)), Math.max(1, Math.ceil(n / 3))];
+}
+
+// What's wrong with one group's split of pilots and controllers, or null.
+function splitProblem(list, label) {
+  const pre = label ? label + ': ' : '';
+  const n = list.length;
+  const c = list.filter((p) => p.team === 'controller').length;
+  const [lo, hi] = controllerRange(n);
+  if (c < lo) return `${pre}need ${plural(lo - c, 'more controller')}`;
+  if (c > hi) return `${pre}too many controllers: ${hi} at most for ${n} players (about 1 per 2–3 pilots)`;
+  if (n - c < 1) return `${pre}need at least one pilot`;
   return null;
 }
 
-function view(room) {
-  const g = room.game;
+// Why the session can't start yet, or null when it can. Shown on the TV and on phones.
+function startProblem(g) {
+  const active = activePlayers(g);
+  const undecided = active.filter((p) => !p.team || (g.mode !== 'coop' && !p.crew));
+  if (undecided.length) {
+    const what = g.mode === 'coop' ? 'a role' : 'a crew and a role';
+    return undecided.length === 1 ? `Waiting for ${undecided[0].name} to pick ${what}` : `Waiting for ${undecided.length} players to pick ${what}`;
+  }
+  if (g.mode === 'coop') {
+    if (active.length < MIN_PLAYERS) return `Need ${plural(MIN_PLAYERS - active.length, 'more player')}`;
+    return splitProblem(active, null);
+  }
+  for (const crew of CREWS) {
+    const list = active.filter((p) => p.crew === crew);
+    if (list.length < 2) return `${CREW_NAME[crew]} needs ${plural(2 - list.length, 'more player')}`;
+    const problem = splitProblem(list, CREW_NAME[crew]);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+// The parts of the state that come from one airport's simulation.
+function simView(entry) {
+  const sim = entry && entry.sim;
   return {
+    wind: sim ? sim.wind : null,
+    flights: sim ? sim.flights() : [],
+    schedule: sim ? sim.schedule() : [],
+    runways: sim ? sim.runwayStatus() : [],
+  };
+}
+
+// What one screen sees. crew: the phone's crew (its own airport in a race). tv: a TV, which in a
+// race gets both airports in `race`.
+function view(room, crew, tv) {
+  const g = room.game;
+  const playing = g.sims.length > 0;
+  const entry = simFor(g, crew) || g.sims[0];
+  const sc = playing ? scores(g) : null;
+  return Object.assign({
     room: room.code,
     phase: g.phase,
-    players: [...g.players].filter(([, p]) => !p.gone).map(([id, p]) => ({ id, name: p.name, team: p.team, connected: p.streams > 0 })),
+    mode: g.mode,
+    modes: MODES,
+    crew: crew || null,
+    players: [...g.players].filter(([, p]) => !p.gone).map(([id, p]) => ({ id, name: p.name, team: p.team, crew: p.crew || null, connected: p.streams > 0 })),
     problem: g.phase === 'lobby' ? startProblem(g) : null,
+    range: controllerRange(activePlayers(g).length),
     elapsed: g.elapsed,
     minutes: g.minutes,
     length: sessionLength(g),
     stats: g.stats,
-    scores: g.sim ? scores(g) : null,
-    highlights: g.phase === 'over' ? Score.highlights(scores(g)) : null,
+    scores: sc,
+    highlights: g.phase === 'over' ? Score.highlights(sc) : null,
     commends: g.phase === 'over' ? g.commends : null,
     points: g.phase === 'over' ? { values: Score.POINTS, labels: Score.LABELS } : null,
-    airport: g.sim ? Object.assign(airportView(g.airport), { approach: APPROACH }) : null,
+    airport: playing ? Object.assign(airportView(g.airport), { approach: APPROACH }) : null,
     airportId: g.airport.id,
     airports: airportList(),
-    wind: g.sim ? g.sim.wind : null,
-    flights: g.sim ? g.sim.flights() : [],
-    schedule: g.sim ? g.sim.schedule() : [],
-    runways: g.sim ? g.sim.runwayStatus() : [],
+    race: tv && g.mode === 'race' && playing ? g.sims.map((e) => Object.assign({ crew: e.crew }, simView(e))) : null,
     paused: g.pauseLeft > 0,
     publicUrl: PUBLIC_URL || null,
-  };
+  }, simView(entry));
 }
 
 function sessionLength(g) { return SIM_LENGTH || g.minutes * 60; }
 
-// Everyone who played (has a team), scored from every flight so far plus the commendations.
+// Everyone who played (has a role), scored from every flight so far plus the commendations.
 function scores(g) {
-  const players = [...g.players].filter(([, p]) => p.team).map(([id, p]) => ({ id, name: p.name, team: p.team }));
-  return Score.score(g.sim.ledger(), players, g.commends);
+  const players = [...g.players].filter(([, p]) => p.team).map(([id, p]) => ({ id, name: p.name, team: p.team, crew: p.crew }));
+  const ledger = [].concat(...g.sims.map((e) => e.sim.ledger()));
+  return Score.score(ledger, players, g.commends);
 }
 
 // How good a crash is to watch again: more planes, more players, and mid-air beats the ground.
@@ -134,7 +189,7 @@ function crashRating(crashes) {
 }
 
 function newStats() {
-  return { landings: 0, greased: 0, hard: 0, lateLandings: 0, parked: 0, wrongGates: 0, grass: 0, towed: 0, aborts: 0, nearMisses: 0, crashes: [] };
+  return { landings: 0, greased: 0, hard: 0, lateLandings: 0, parked: 0, wrongGates: 0, grass: 0, towed: 0, aborts: 0, nearMisses: 0, swaps: 0, crashes: [] };
 }
 
 function playerFor(g, key) {
@@ -142,6 +197,13 @@ function playerFor(g, key) {
   const p = g.players.get(publicId(key));
   if (!p || p.gone) throw new Error('Join first');
   return p;
+}
+
+// The airport this player is flying or controlling at, during a session.
+function playerSim(g, p) {
+  const entry = g.phase === 'playing' && simFor(g, p.crew);
+  if (!entry) throw new Error('No session on');
+  return entry;
 }
 
 function handleAction(room, a) {
@@ -154,12 +216,12 @@ function handleAction(room, a) {
       if (!name) throw new Error('Pick a name');
       const id = publicId(key);
       const existing = g.players.get(id);
-      if (existing) { existing.name = name; existing.gone = false; return { id }; } // rejoining keeps the team
+      if (existing) { existing.name = name; existing.gone = false; return { id }; } // rejoining keeps the role
       if (g.players.size >= 40) throw new Error('This room is full');
       // The phone usually opened its live-update connection before joining, so count it now.
       let open = 0;
       for (const c of room.conns) if (c.playerId === id) open++;
-      g.players.set(id, { name, team: null, streams: open });
+      g.players.set(id, { name, team: null, crew: null, streams: open });
       return { id };
     }
     case 'leave': { // "Leave room" on a phone. The phone then goes back to the Slop Box page.
@@ -168,17 +230,31 @@ function handleAction(room, a) {
       const p = g.players.get(id);
       if (!p) return {};
       // In the lobby they simply go. Mid-session their score stays for the end screen, but their
-      // plane goes back to the queue straight away.
+      // plane goes back to the queue straight away, and their pinned flights are free to pin.
       if (g.phase === 'lobby') g.players.delete(id);
       else p.gone = true;
+      for (const e of g.sims) e.sim.releasePins(id);
       return {};
     }
-    case 'team': {
+    case 'team': { // the role: pilot or controller
       const p = playerFor(g, key);
       if (!TEAMS.includes(a.team)) throw new Error('Pick pilot or controller');
-      // Mid-session, players who already have a team keep it; latecomers can pick either.
-      if (g.phase !== 'lobby' && p.team) throw new Error('Teams are locked until the session ends');
+      // Mid-session, players who already have a role keep it (it swaps by itself); latecomers pick.
+      if (g.phase !== 'lobby' && p.team) throw new Error('Roles swap by themselves during a session');
       p.team = a.team;
+      return {};
+    }
+    case 'crew': { // teams and race: Red or Blue
+      const p = playerFor(g, key);
+      if (!CREWS.includes(a.crew)) throw new Error('Pick Red or Blue');
+      if (g.phase !== 'lobby' && p.crew) throw new Error('Crews are locked until the session ends');
+      p.crew = a.crew;
+      return {};
+    }
+    case 'mode': { // the host picks co-op, teams or race in the lobby
+      if (g.phase !== 'lobby') throw new Error('The session has already started');
+      if (!MODES.includes(a.mode)) throw new Error('Pick co-op, teams or race');
+      g.mode = a.mode;
       return {};
     }
     case 'length': { // the host picks 20 or 30 minutes in the lobby
@@ -199,7 +275,10 @@ function handleAction(room, a) {
       const problem = startProblem(g);
       if (problem) throw new Error(problem);
       g.phase = 'playing';
-      g.sim = createSim(g.airport, { aiStart: AI_START, calm: SIM_CALM });
+      const crewOf = (id) => { const p = g.players.get(id); return p ? p.crew : null; };
+      const make = (crew) => ({ crew, flightsKey: '', sim: createSim(g.airport, { aiStart: AI_START, calm: SIM_CALM, crewOf: g.mode === 'teams' ? crewOf : null }) });
+      g.sims = g.mode === 'race' ? CREWS.map(make) : [make(null)];
+      if (g.mode === 'coop') for (const p of g.players.values()) p.crew = null;
       g.pauseLeft = 0;
       g.crash = null;
       g.startedAt = Date.now();
@@ -226,29 +305,39 @@ function handleAction(room, a) {
     }
     case 'runway': { // a pilot typed a runway: jump to final approach for it
       const p = playerFor(g, key);
-      if (!g.sim || g.phase !== 'playing' || p.team !== 'pilot') throw new Error('Only pilots fly planes');
-      const out = g.sim.setRunway(publicId(key), a.runway);
-      sendFrame(room);
+      const entry = playerSim(g, p);
+      if (p.team !== 'pilot') throw new Error('Only pilots fly planes');
+      const out = entry.sim.setRunway(publicId(key), a.runway);
+      sendFrame(room, entry);
       return out;
     }
     case 'abort': { // a pilot gives up their plane and gets another
-      playerFor(g, key);
-      if (!g.sim || g.phase !== 'playing') throw new Error('No session on');
-      const out = g.sim.abort(publicId(key));
+      const p = playerFor(g, key);
+      const out = playerSim(g, p).sim.abort(publicId(key));
       if (!out.towed) g.stats.aborts++;
       return out;
     }
-    case 'pin': { // a controller pins or unpins a flight
+    case 'pin': { // a controller takes a flight: theirs alone, until it's over
       const p = playerFor(g, key);
-      if (!g.sim || p.team !== 'controller') throw new Error('Only controllers pin flights');
-      return g.sim.pin(publicId(key), String(a.flight || '').toUpperCase(), !!a.on);
+      const entry = playerSim(g, p);
+      if (p.team !== 'controller') throw new Error('Only controllers pin flights');
+      if (a.on === false) throw new Error("Pins can't be undone: bring it home!");
+      return entry.sim.pin(publicId(key), String(a.flight || '').toUpperCase(), g.mode === 'teams' ? p.crew : null);
     }
-    case 'end': // from the TV: back to the lobby (play again), teams kept
+    case 'ai': { // a controller moves AI traffic: go around, another runway, hold or go
+      const p = playerFor(g, key);
+      const entry = playerSim(g, p);
+      if (p.team !== 'controller') throw new Error('Only controllers give orders');
+      const out = entry.sim.aiCommand(String(a.flight || '').toUpperCase(), String(a.cmd || ''), a.runway ? String(a.runway) : null);
+      sendFrame(room, entry);
+      return out;
+    }
+    case 'end': // from the TV: back to the lobby (play again), roles and crews kept
       g.phase = 'lobby';
       g.stats = null;
       g.commends = {};
       g.bestCrash = null;
-      g.sim = null;
+      g.sims = [];
       g.pauseLeft = 0;
       g.crash = null;
       g.startedAt = null;
@@ -261,15 +350,29 @@ function handleAction(room, a) {
   }
 }
 
-// Pilots in the order they joined who should have a plane: connected ones, and ones whose phone
-// dropped less than PLANE_HOLD_MS ago (a locked phone comes back to the same plane).
-function pilotIds(g) {
+// Pilots in the order they joined who should have a plane at this airport: connected ones, and ones
+// whose phone dropped less than PLANE_HOLD_MS ago (a locked phone comes back to the same plane).
+function pilotIds(g, entry) {
   const now = Date.now();
-  return [...g.players].filter(([, p]) => p.team === 'pilot' && !p.gone && (p.streams > 0 || !p.leftAt || now - p.leftAt < PLANE_HOLD_MS)).map(([id]) => id);
+  return [...g.players].filter(([, p]) => p.team === 'pilot' && !p.gone && (g.mode !== 'race' || p.crew === entry.crew) &&
+    (p.streams > 0 || !p.leftAt || now - p.leftAt < PLANE_HOLD_MS)).map(([id]) => id);
+}
+
+// A pilot parked their plane at the right gate, and a controller had it pinned: they swap roles.
+// The pilot takes over the tower, and the controller gets the next plane.
+function swapRoles(room, entry, pilotId, controllerId) {
+  const g = room.game;
+  const a = g.players.get(pilotId), b = g.players.get(controllerId);
+  if (!a || !b || a.gone || b.gone || a.team !== 'pilot' || b.team !== 'controller') return;
+  entry.sim.releasePins(controllerId);
+  a.team = 'controller';
+  b.team = 'pilot';
+  if (g.stats) g.stats.swaps++;
+  sendAll(room, { t: 'event', type: 'swap', pilot: pilotId, controller: controllerId, pilotName: a.name, controllerName: b.name, crew: entry.crew });
 }
 
 // The simulation loop: move the planes and send everyone their positions. A crash freezes
-// everything while the TV replays it in slow motion.
+// everything (both airports in a race) while the TV replays it in slow motion.
 function tick(room) {
   const g = room.game;
   if (g.phase !== 'playing') return;
@@ -279,50 +382,69 @@ function tick(room) {
     if (g.pauseLeft <= 0) { g.pauseLeft = 0; g.crash = null; broadcast(room); }
     return;
   }
-  let out;
-  try {
-    out = g.sim.tick(dt, pilotIds(g));
-  } catch (e) {
-    // A bug in one tick shouldn't end everyone's game: log it and carry on with the next.
-    console.error('tick failed:', e.stack);
-    return;
+  let changed = false;
+  for (const entry of g.sims) {
+    const out = tickSim(room, entry, dt);
+    if (out === 'stop') return;
+    if (out) changed = true;
   }
-  sendFrame(room);
-  tally(g, out);
-  // Every touchdown is announced: the pilot's phone shows how it went, the TV calls it out.
-  for (const td of out.touchdowns) sendAll(room, Object.assign({ t: 'touchdown' }, td));
-  // So is everything on the ground: the grass, a wrong gate, running late, parking, being towed.
-  for (const ev of out.events) sendAll(room, Object.assign({ t: 'event' }, ev));
-  if (out.crashes.length) {
-    g.pauseLeft = PAUSE_SECONDS;
-    g.crash = { crashes: out.crashes, frames: g.sim.replay(), seconds: PAUSE_SECONDS / SIM_SPEED };
-    const rating = crashRating(out.crashes);
-    if (!g.bestCrash || rating >= g.bestCrash.rating) g.bestCrash = Object.assign({ rating }, g.crash);
-    sendAll(room, Object.assign({ t: 'crash' }, g.crash));
-    broadcast(room);
-    return;
-  }
-  // Tell everyone when planes come or go (controllers' flight lists), a runway changes, or the clock moves on.
-  const flightsKey = g.sim.flights().map((f) => f.id).join(',') + '|' + g.sim.runwayStatus().map((r) => r.status + r.flights).join(',');
-  const elapsed = Math.floor(g.sim.time);
+  const time = g.sims[0].sim.time;
   // Time's up: everything stops and the end screen shows until the host goes back to the lobby.
-  if (g.sim.time >= sessionLength(g)) {
+  if (time >= sessionLength(g)) {
     g.elapsed = sessionLength(g);
     g.phase = 'over';
     broadcast(room);
     sendBest(room);
     return;
   }
-  if (flightsKey !== g.flightsKey || elapsed !== g.elapsed) {
-    g.flightsKey = flightsKey;
-    g.elapsed = elapsed;
+  if (changed || Math.floor(time) !== g.elapsed) {
+    g.elapsed = Math.floor(time);
     broadcast(room);
   }
 }
 setInterval(() => { for (const room of rooms.values()) tick(room); }, TICK_MS);
 
+// One airport's tick. Returns 'stop' after a crash (the game pauses), true if what controllers see
+// changed (planes came or went, a runway changed, roles swapped), or false.
+function tickSim(room, entry, dt) {
+  const g = room.game;
+  let out;
+  try {
+    out = entry.sim.tick(dt, pilotIds(g, entry));
+  } catch (e) {
+    // A bug in one tick shouldn't end everyone's game: log it and carry on with the next.
+    console.error('tick failed:', e.stack);
+    return false;
+  }
+  sendFrame(room, entry);
+  tally(g, entry, out);
+  const crew = entry.crew || undefined;
+  // Every touchdown is announced: the pilot's phone shows how it went, the TV calls it out.
+  for (const td of out.touchdowns) sendAll(room, Object.assign({ t: 'touchdown', crew }, td));
+  // So is everything on the ground: the grass, a wrong gate, running late, parking, being towed.
+  let swapped = false;
+  for (const ev of out.events) {
+    sendAll(room, Object.assign({ t: 'event', crew }, ev));
+    if (ev.type === 'parked' && ev.controller && ev.pilot) { swapRoles(room, entry, ev.pilot, ev.controller); swapped = true; }
+  }
+  if (out.crashes.length) {
+    g.pauseLeft = PAUSE_SECONDS;
+    g.crash = { crashes: out.crashes, frames: entry.sim.replay(), seconds: PAUSE_SECONDS / SIM_SPEED, crew };
+    const rating = crashRating(out.crashes);
+    if (!g.bestCrash || rating >= g.bestCrash.rating) g.bestCrash = Object.assign({ rating }, g.crash);
+    sendAll(room, Object.assign({ t: 'crash' }, g.crash));
+    broadcast(room);
+    return 'stop';
+  }
+  const flightsKey = entry.sim.flights().map((f) => f.id + (f.pins[0] || '') + (f.held ? 'h' : '')).join(',') + '|' +
+    entry.sim.runwayStatus().map((r) => r.status + r.flights).join(',');
+  const changed = flightsKey !== entry.flightsKey || swapped;
+  entry.flightsKey = flightsKey;
+  return changed;
+}
+
 // Counts for the end screen.
-function tally(g, out) {
+function tally(g, entry, out) {
   const st = g.stats;
   if (!st) return;
   for (const td of out.touchdowns) {
@@ -337,7 +459,7 @@ function tally(g, out) {
     else if (ev.type === 'towed') st.towed++;
     else if (ev.type === 'nearMiss') st.nearMisses++;
   }
-  for (const c of out.crashes) st.crashes.push({ type: c.type, text: c.text, at: Math.floor(g.sim.time) });
+  for (const c of out.crashes) st.crashes.push({ type: c.type, text: c.text, at: Math.floor(entry.sim.time) });
 }
 
 // ---------- rooms ----------
@@ -409,8 +531,21 @@ function sendAll(room, obj, droppable) {
   for (const c of room.conns) c.conn.send(msg, droppable);
 }
 
+// A connection's crew: which airport it sees in a race (TVs see both).
+function connCrew(room, c) {
+  const p = c.playerId && room.game.players.get(c.playerId);
+  return p ? p.crew || null : null;
+}
+
+// Everyone gets the state, worked out once per kind of screen: TVs, and phones by crew.
 function broadcast(room) {
-  sendAll(room, Object.assign({ t: 'state' }, view(room)));
+  const cache = {};
+  for (const c of room.conns) {
+    const crew = connCrew(room, c);
+    const k = c.tv ? 'tv' : 'crew:' + crew;
+    if (!cache[k]) cache[k] = JSON.stringify(Object.assign({ t: 'state' }, view(room, crew, c.tv)));
+    c.conn.send(cache[k]);
+  }
 }
 
 // The best crash, replayed on the TV's end screen. Sent once, not with every state: it's big.
@@ -422,9 +557,13 @@ function sendBest(room, conn) {
   else sendAll(room, obj);
 }
 
-function sendFrame(room) {
-  if (!room.game.sim) return;
-  sendAll(room, { t: 'frame', planes: room.game.sim.frame() }, true);
+// Plane positions, 20 times a second. In a race each airport's frame goes to its own crew and the TVs.
+function sendFrame(room, entry) {
+  const msg = JSON.stringify({ t: 'frame', crew: entry.crew || undefined, planes: entry.sim.frame() });
+  for (const c of room.conns) {
+    if (room.game.mode === 'race' && !c.tv && connCrew(room, c) !== entry.crew) continue;
+    c.conn.send(msg, true);
+  }
 }
 
 // /ws?room=CODE&key=<player key> (phones) or /ws?room=CODE&tv=1 (TVs)
@@ -450,7 +589,10 @@ function onConnection(conn, url) {
     let m;
     try { m = JSON.parse(text); } catch (e) { return; }
     // Joystick and throttle from a pilot, many times a second.
-    if (m && m.t === 'input' && c.playerId && g.sim) g.sim.input(c.playerId, m);
+    if (m && m.t === 'input' && c.playerId) {
+      const entry = simFor(g, connCrew(room, c));
+      if (entry) entry.sim.input(c.playerId, m);
+    }
   });
   conn.on('close', () => {
     if (!room.conns.delete(c)) return; // the room already closed

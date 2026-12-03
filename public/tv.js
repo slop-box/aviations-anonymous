@@ -11,15 +11,51 @@
   var canvas = $('#map');
   var map = AirportMap.create(canvas);
   var planes = AirportMap.interpolator();
+  // Race mode: the blue crew's airport on the right half of the screen.
+  var canvas2 = $('#map2');
+  var map2 = AirportMap.create(canvas2);
+  var planes2 = AirportMap.interpolator();
+  var CREW_UP = { red: 'RED', blue: 'BLUE' };
   var lastFrame = [];
 
-  function fillList(el, players) {
+  function fillList(el, players, roles) {
     el.textContent = '';
     players.forEach(function (p) {
       var li = document.createElement('li');
       li.textContent = p.name;
-      if (!p.connected) li.className = 'away';
+      li.className = (roles && p.team ? p.team : '') + (p.connected ? '' : ' away');
       el.appendChild(li);
+    });
+  }
+
+  // The lobby's boxes: pilots and controllers in co-op, the two crews (with each player's role) otherwise.
+  var teamsShown = '';
+  function renderTeams(s) {
+    var box = $('#teams');
+    var groups = s.mode === 'coop'
+      ? [['pilot', 'Pilots', function (p) { return p.team === 'pilot'; }], ['controller', 'Controllers', function (p) { return p.team === 'controller'; }]]
+      : ['red', 'blue'].map(function (c) { return [c, Game.CREWS[c] + ' crew', function (p) { return p.crew === c; }]; });
+    var key = groups.map(function (g) { return g[0]; }).join();
+    if (key !== teamsShown) {
+      teamsShown = key;
+      box.textContent = '';
+      groups.forEach(function (g) {
+        var d = document.createElement('div');
+        d.className = 'team ' + g[0];
+        var h = document.createElement('h2'); h.textContent = g[1];
+        var ul = document.createElement('ul'); ul.className = 'players';
+        d.appendChild(h); d.appendChild(ul);
+        box.appendChild(d);
+      });
+    }
+    groups.forEach(function (g, i) {
+      var list = s.players.filter(g[2]);
+      var ul = box.children[i].querySelector('ul');
+      fillList(ul, list, s.mode !== 'coop');
+      if (s.mode !== 'coop') {
+        var c = list.filter(function (p) { return p.team === 'controller'; }).length;
+        box.children[i].querySelector('h2').textContent = g[1] + ' · ' + (list.length - c) + ' ✈ ' + c + ' ◉';
+      }
     });
   }
 
@@ -52,25 +88,34 @@
     }
 
     if (lobby) {
-      fillList($('#list-pilot'), s.players.filter(function (p) { return p.team === 'pilot'; }));
-      fillList($('#list-controller'), s.players.filter(function (p) { return p.team === 'controller'; }));
-      var undecided = s.players.filter(function (p) { return !p.team && p.connected; });
+      renderTeams(s);
+      var crews = s.mode !== 'coop';
+      var undecided = s.players.filter(function (p) { return (!p.team || (crews && !p.crew)) && p.connected; });
       $('#undecided').textContent = undecided.length
-        ? 'Picking a team: ' + undecided.map(function (p) { return p.name; }).join(', ')
+        ? 'Still picking: ' + undecided.map(function (p) { return p.name; }).join(', ')
         : '';
+      showMode(s.modes, s.mode);
       $('#problem').textContent = s.problem || 'Ready for takeoff';
       $('#problem').className = 'problem' + (s.problem ? '' : ' ready');
       $('#start').disabled = !!s.problem;
       showLength(s.minutes);
       showAirport(s.airports, s.airportId);
+      fitLobby();
     } else {
       if (!s.paused && replay) { replay = null; $('#replay').hidden = true; }
       var left = Math.max(0, s.length - s.elapsed);
       $('#clock').textContent = Game.timeLeft(s);
-      $('#team-score').textContent = s.scores ? 'TEAM ' + s.scores.team : '';
+      var crews = s.scores && s.scores.crews && s.mode !== 'coop';
+      $('#team-score').textContent = !s.scores ? '' : crews
+        ? 'RED ' + (s.scores.crews.red || 0) + ' · BLUE ' + (s.scores.crews.blue || 0)
+        : 'TEAM ' + s.scores.team;
+      var race = !!s.race;
+      $('#playing').className = 'tv-session' + (race ? ' race' : '');
+      canvas2.hidden = $('#race-red').hidden = $('#race-blue').hidden = $('#rwy-status2').hidden = !race;
+      if (race) renderRunways(s.race[1].runways || [], $('#rwy-status2'));
       $('#clock').className = 'clock' + (left <= 60 ? ' ending' : '');
       $('#airport-name').textContent = s.airport ? s.airport.name : '';
-      renderRunways(s.runways || []);
+      renderRunways(s.runways || [], $('#rwy-status'));
       if (s.airport) s.airport.closed = (s.runways || []).map(function (r) { return r.status === 'closed'; });
       $('#wind').textContent = s.wind !== null ? 'WIND ' + ('00' + s.wind).slice(-3) + '° ' + windArrow(s.wind) : '';
       resize();
@@ -82,12 +127,25 @@
   function renderOver(s) {
     var sc = s.scores || { players: [], team: 0 };
     $('#team-total').textContent = sc.team;
+    // Teams and race: the crews' totals, and who won.
+    var cr = s.mode !== 'coop' && sc.crews;
+    $('.team-total').hidden = !!cr;
+    $('#crew-result').hidden = !cr;
+    if (cr) {
+      var r = cr.red || 0, b = cr.blue || 0;
+      $('#crew-result').innerHTML = '';
+      var w = document.createElement('b');
+      w.className = 'crew-tag ' + (r === b ? '' : r > b ? 'red' : 'blue');
+      w.textContent = r === b ? "IT'S A TIE" : (r > b ? 'RED' : 'BLUE') + ' CREW WINS';
+      $('#crew-result').appendChild(w);
+      $('#crew-result').appendChild(document.createTextNode('  Red ' + r + ' · Blue ' + b));
+    }
     var tb = $('#board');
     tb.textContent = '';
     sc.players.forEach(function (p, i) {
       var tr = document.createElement('tr');
       tr.className = p.team;
-      [i + 1, p.name, p.team === 'pilot' ? 'Pilot' : 'Controller', p.commended ? '★ ' + p.commended : '', p.score].forEach(function (v, j) {
+      [i + 1, p.name + (p.crew && s.mode !== 'coop' ? ' (' + Game.CREWS[p.crew] + ')' : ''), p.team === 'pilot' ? 'Pilot' : 'Controller', p.commended ? '★ ' + p.commended : '', p.score].forEach(function (v, j) {
         var td = document.createElement('td');
         td.textContent = v;
         if (j === 4) td.className = 'num' + (p.score < 0 ? ' neg' : '');
@@ -130,8 +188,7 @@
   }
 
   // Runway status in the corner: free, landing or occupied, and by whom.
-  function renderRunways(list) {
-    var box = $('#rwy-status');
+  function renderRunways(list, box) {
     box.textContent = '';
     list.forEach(function (r) {
       var row = document.createElement('div');
@@ -142,18 +199,41 @@
     });
   }
 
+  // However many people join, the lobby's right-hand side fits the screen: if it runs off the
+  // bottom, it's drawn a step smaller until it fits.
+  function fitLobby() {
+    var lobby = $('#lobby'), game = lobby.querySelector('.tv-game');
+    if (lobby.hidden) return;
+    var scale = 1;
+    game.style.fontSize = '';
+    function lowest() {
+      var box = game.getBoundingClientRect();
+      return box.bottom;
+    }
+    while (lowest() > window.innerHeight * 0.97 && scale > 0.55) {
+      scale -= 0.05;
+      game.style.fontSize = scale + 'em';
+    }
+  }
+  window.addEventListener('resize', fitLobby);
+
   // The canvas matches the screen's real pixels, so the map stays sharp on a 4K TV.
   function resize() {
-    var w = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
-    var h = Math.round(canvas.clientHeight * (window.devicePixelRatio || 1));
-    if (w && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+    [canvas, canvas2].forEach(function (c) {
+      var w = Math.round(c.clientWidth * (window.devicePixelRatio || 1));
+      var h = Math.round(c.clientHeight * (window.devicePixelRatio || 1));
+      if (w && (c.width !== w || c.height !== h)) { c.width = w; c.height = h; }
+    });
   }
   window.addEventListener('resize', resize);
 
   function loop() {
     if (latest && latest.phase === 'playing' && latest.airport) {
       if (replay) drawReplay(replayView || (replayView = Scene3D.create($('#replay-3d'), { pixelHeight: 240, fov: 55 })), replay);
-      else map.draw(latest.airport, planes.planes());
+      else {
+        map.draw(latest.airport, planes.planes());
+        if (latest.race) map2.draw(latest.airport, planes2.planes());
+      }
     } else if (latest && latest.phase === 'over' && best && latest.airport) {
       if (!bestView) bestView = Scene3D.create($('#best-3d'), { pixelHeight: 200, fov: 55 });
       // Loop it, with a breath after each fireball.
@@ -164,9 +244,11 @@
   }
   requestAnimationFrame(loop);
 
+  var lastBlue = [];
   function onFrame(f) {
+    if (f.crew === 'blue') { planes2.push(f.planes); lastBlue = f.planes; return; }
     planes.push(f.planes);
-    lastFrame = f.planes;
+    lastFrame = f.planes.concat(latest && latest.race ? lastBlue : []);
     var flying = lastFrame.filter(function (p) { return p.a > 0 && p.m !== 'crashed'; });
     var waiting = lastFrame.filter(function (p) { return p.k === 'p' && p.m === 'holding' && !p.p; }).length;
     var ai = lastFrame.filter(function (p) { return p.k === 'ai'; }).length;
@@ -179,7 +261,7 @@
   var calloutTimer = null;
   function onTouchdown(td) {
     var el = $('#callout');
-    el.textContent = td.flight + (td.grade === 'good' ? ' GREASED IT on ' : ' HARD LANDING on ') + td.runway +
+    el.textContent = (td.crew ? CREW_UP[td.crew] + ': ' : '') + td.flight + (td.grade === 'good' ? ' GREASED IT on ' : ' HARD LANDING on ') + td.runway +
       (td.grade === 'good' ? '' : ' · ' + td.why.join(', ')) + (td.late ? ' · ' + td.late + ' s LATE' : '');
     el.className = 'callout ' + td.grade;
     el.hidden = false;
@@ -195,6 +277,7 @@
     late: function (e) { return [e.flight + ' IS TAKING FOREVER TO TAXI', 'hard']; },
     towed: function (e) { return [e.flight + ' WAS TOWED AWAY', 'hard']; },
   };
+  EVENT_TEXT.swap = function (e) { return [e.pilotName + ' PARKED · ' + e.pilotName + ' ⇄ ' + e.controllerName + ' SWAP ROLES', 'good']; };
   EVENT_TEXT.runwayClosed = function (e) { return ['RUNWAY ' + e.runway + ' CLOSED FOR WORKS', 'near']; };
   EVENT_TEXT.runwayOpen = function (e) { return ['RUNWAY ' + e.runway + ' IS OPEN AGAIN', 'good']; };
   EVENT_TEXT.tailwind = function (e) { return [e.flight + ' LANDED ' + e.runway + ' WITH A TAILWIND', 'hard']; };
@@ -209,7 +292,7 @@
     if (!make) return;
     var t = make(e);
     var el = $('#callout');
-    el.textContent = t[0];
+    el.textContent = (e.crew ? CREW_UP[e.crew] + ': ' : '') + t[0];
     el.className = 'callout ' + t[1];
     el.hidden = false;
     clearTimeout(calloutTimer);
@@ -258,21 +341,25 @@
     var frames = replay.frames;
     var span = frames[frames.length - 1].time - frames[0].time;
     var elapsed = (Date.now() - replay.started) / 1000;
-    var playFor = replay.seconds * 0.7; // the lead-up plays slowly, then the fireball holds
+    var playFor = replay.seconds * 0.55; // the lead-up plays slowly, then the blast takes over
     var k = Math.min(1, elapsed / playFor);
     var now = frames[0].time + span * k;
     var planes = planesAt(frames, now);
     var focus = planes.filter(function (p) { return p.id === replay.focus; })[0] || planes[0];
-    view.setPlanes(planes, null);
-    if (focus) view.chaseView(focus, elapsed * 0.25);
-    var boom = k < 1 ? 0 : Math.min(1, (elapsed - playFor) / 0.4);
+    var c = replay.crash;
+    var since = k < 1 ? -1 : elapsed - playFor; // seconds since the blast
+    // The wrecks vanish into the blast.
+    view.setPlanes(since > 0.15 ? planes.filter(function (p) { return c.planes.indexOf(p.id) < 0; }) : planes, null);
+    // Pull out as it goes off, so the whole blast fits, and shake.
+    if (focus) view.chaseView(focus, elapsed * 0.25, since < 0 ? 1 : 1 + Math.min(1, since / 0.6) * 1.1);
+    view.shake(since < 0 ? 0 : Math.max(0, 9 - since * 9));
     if (k >= 1 && !replay.boomed) {
       replay.boomed = true;
       Sound.boom();
       $('#replay').className = 'replay boom';
     }
-    var c = replay.crash;
-    view.showExplosion(c.x, c.alt, c.y, boom * (60 + 20 * Math.sin(Date.now() / 70)));
+    var power = 1 + Math.max(0, c.planes.length - 2) * 0.35 + (c.type === 'midair' ? 0.25 : 0);
+    view.showExplosion(c.x, c.alt, c.y, since, power);
     view.render(latest.airport);
   }
 
@@ -280,6 +367,7 @@
   function end() { Game.act('end').catch(function () {}); }
   var showLength = Game.lengthPicker();
   var showAirport = Game.airportPicker();
+  var showMode = Game.modePicker();
   $('#start').addEventListener('click', function () { Sound.unlock(); start(); });
   $('#again').addEventListener('click', function () { overShown = false; best = null; $('#best').hidden = true; end(); });
   $('#end').addEventListener('click', end);

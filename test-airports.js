@@ -141,7 +141,7 @@ console.log('rollout + taxi seconds:', Object.entries(taxiTimes).map(([id, t]) =
   // A tailwind: landing 09 with the wind from 270.
   let f = flight(airport, 5, '09L', { size: 'light', sim: { wind: 270 }, stopAtTouchdown: true });
   assert.ok(f.events.some((x) => x.type === 'tailwind'), 'tailwind counted');
-  // A heavy on the short south runway (1800 m).
+  // A heavy on the short south runway (1700 m).
   f = flight(airport, 6, '27L', { size: 'heavy', sim: { wind: 270 }, stopAtTouchdown: true });
   assert.ok(runwayEnds(airport).find((e) => e.name === '27L').length < MIN_LENGTH.heavy);
   assert.ok(f.events.some((x) => x.type === 'shortRunway' && x.size === 'heavy'), 'too-short runway counted');
@@ -170,7 +170,7 @@ console.log('rollout + taxi seconds:', Object.entries(taxiTimes).map(([id, t]) =
   // The wind is picked per session from the airport's choices.
   const seen = new Set();
   for (let s = 1; s <= 20; s++) seen.add(createSim(AIRPORTS.large, { rand: seeded((s * 2654435761) % 4294967296) }).wind);
-  assert.deepEqual([...seen].sort(), [270, 90], 'both winds come up');
+  assert.deepEqual([...seen].sort((a, b) => a - b), [90, 270, 360], 'every wind comes up');
 }
 
 // ---- 20 minutes of AI traffic on each airport: no crashes among AI planes, and closures come and go.

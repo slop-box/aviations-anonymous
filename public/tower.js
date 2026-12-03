@@ -2,8 +2,9 @@
 //   Flights   every plane, searchable; tap one for its card, ☆ to pin it
 //   Airport   runways and whether they're free, the gates and who's heading for them
 //   Timetable the AI arrivals and departures
-// The flight card has the close-up radar and everything known about one flight. Pins live on the
-// server, so controllers see who else is working a plane; nothing ever locks a plane to one of them.
+// The flight card has the close-up radar and everything known about one flight. A pin is a
+// controller taking a pilot's flight: one controller per flight, and it can't be undone. AI flights
+// get order buttons instead: go around, another runway, hold or go.
 //
 // Tower.update(state, myId) on every state message; Tower.frame(planes) on every plane frame.
 var Tower = (function () {
@@ -21,11 +22,11 @@ var Tower = (function () {
   var MODE = {
     holding: 'Circling, waiting', manual: 'Flying by hand', approach: 'On final approach',
     final: 'On final approach', rollout: 'Landed, rolling out', taxi: 'Taxiing', takeoff: 'Taking off',
-    climb: 'Climbing away', parked: 'At the gate', crashed: 'CRASHED',
+    climb: 'Climbing away', parked: 'At the gate', crashed: 'CRASHED', around: 'Going around',
   };
   var SHORT = {
     holding: 'circling', manual: 'flying', approach: 'final', final: 'final', rollout: 'landed',
-    taxi: 'taxi', takeoff: 'takeoff', climb: 'departing', parked: 'at gate',
+    taxi: 'taxi', takeoff: 'takeoff', climb: 'departing', parked: 'at gate', around: 'go-around',
   };
 
   function compass(deg) {
@@ -49,6 +50,10 @@ var Tower = (function () {
     return p ? p.name : '?';
   }
   function pinnedByMe(info) { return !!info && (info.pins || []).indexOf(myId) >= 0; }
+  function pinnedByOther(info) { return !!info && (info.pins || []).some(function (id) { return id !== myId; }); }
+  // Teams mode: a flight of the other crew's (only its own crew's controllers can pin it).
+  function otherCrew(info) { return !!(info && info.crew && state.crew && info.crew !== state.crew); }
+  function scheduled(f) { return ((state && state.schedule) || []).filter(function (x) { return x.f === f; })[0] || null; }
 
   // ---------- tabs ----------
 
@@ -63,7 +68,7 @@ var Tower = (function () {
 
   function open(f) {
     f = String(f || '').toUpperCase().replace(/\s/g, '');
-    if (!flightInfo(f) && !planeNow(f)) {
+    if (!flightInfo(f) && !planeNow(f) && !scheduled(f)) {
       $('#lookup-msg').textContent = f ? 'No flight ' + f + ' right now' : '';
       return;
     }
@@ -73,14 +78,22 @@ var Tower = (function () {
     renderPins();
   }
 
-  function togglePin(f) {
-    var on = !pinnedByMe(flightInfo(f));
-    // Show it straight away; the server's next state confirms it.
+  // Takes a flight. There's no unpinning: it's yours until it's over.
+  function pin(f) {
     var info = flightInfo(f);
-    if (info) info.pins = on ? (info.pins || []).concat([myId]) : (info.pins || []).filter(function (x) { return x !== myId; });
+    if (!info || pinnedByMe(info)) return;
+    if (info.k === 'ai') { open(f); return; } // AI flights get orders, not pins
+    if (pinnedByOther(info)) { $('#lookup-msg').textContent = f + ' is ' + nameOf(info.pins[0]) + "'s"; return; }
+    // Show it straight away; the server's next state confirms it.
+    info.pins = [myId];
     renderPins();
     renderTab(true);
-    Game.act('pin', { key: Tower.key, flight: f, on: on }).catch(function (err) { $('#lookup-msg').textContent = err.message; });
+    Game.act('pin', { key: Tower.key, flight: f }).catch(function (err) {
+      info.pins = [];
+      $('#lookup-msg').textContent = err.message;
+      renderPins();
+      renderTab(true);
+    });
   }
 
   // ---------- pinned strip ----------
@@ -89,7 +102,7 @@ var Tower = (function () {
     var box = $('#pins');
     box.textContent = '';
     var mine = flights().filter(pinnedByMe);
-    if (!mine.length) { box.appendChild(el('span', 'muted', 'Tap ☆ on a flight to pin it')); return; }
+    if (!mine.length) { box.appendChild(el('span', 'muted', "Tap ☆ to take a pilot's flight")); return; }
     mine.forEach(function (f) {
       var b = el('button', 'chip' + (f.f === selected && tab === 'card' ? ' on' : '') + (f.k === 'ai' ? ' ai' : ''), f.f);
       b.type = 'button';
@@ -115,10 +128,12 @@ var Tower = (function () {
       var p = planeNow(f.f);
       var mine = pinnedByMe(f);
       r.li.className = f.k === 'ai' ? 'ai' : '';
-      r.star.className = 'fl-star' + (mine ? ' on' : '');
-      r.star.textContent = mine ? '★' : '☆';
+      var taken = pinnedByOther(f) || otherCrew(f);
+      r.star.className = 'fl-star' + (mine ? ' on' : '') + (taken ? ' taken' : '');
+      r.star.textContent = f.k === 'ai' ? '⇄' : mine ? '★' : taken ? '–' : '☆';
       var what = p ? (SHORT[p.m] || p.m) + (p.a > 0 ? ' · ' + p.a + ' ft' : '') + (p.w ? ' · ' + p.w : p.r ? ' · ' + p.r : '') : '';
-      if (f.k === 'ai') what = 'AI · ' + what;
+      if (f.k === 'ai') what = 'AI' + (f.held ? ' HELD' : '') + ' · ' + what;
+      else if (f.crew && state.mode !== 'coop') what = Game.CREWS[f.crew] + ' · ' + what;
       else if (p && !p.p && p.m === 'holding') what = 'no pilot · ' + what;
       r.what.textContent = what;
       r.who.textContent = (f.pins || []).filter(function (id) { return id !== myId; }).map(nameOf).join(', ');
@@ -135,7 +150,7 @@ var Tower = (function () {
     var r = { li: el('li') };
     r.star = el('button', 'fl-star', '☆');
     r.star.type = 'button';
-    r.star.addEventListener('click', function (e) { e.stopPropagation(); togglePin(f); });
+    r.star.addEventListener('click', function (e) { e.stopPropagation(); pin(f); });
     r.what = el('span', 'fl-what');
     r.who = el('span', 'fl-who');
     r.li.appendChild(r.star);
@@ -159,15 +174,18 @@ var Tower = (function () {
     var p = planeNow(selected);
     var now = state.elapsed;
     $('#c-flight').textContent = selected;
-    var ai = (info.k || (p && p.k)) === 'ai';
+    var ai = (info.k || (p && p.k)) === 'ai' || (!info.f && !p && !!scheduled(selected));
     $('#c-kind').textContent = ai ? 'AI · NOT A PLAYER' : p && p.p ? 'PILOT FLYING' : 'NEEDS A PILOT';
     $('#c-kind').className = 'c-kind' + (ai ? ' ai' : '');
-    $('#c-status').textContent = p ? (MODE[p.m] || p.m) + (p.r ? ' · runway ' + p.r : '') : 'Gone';
+    $('#c-status').textContent = p ? (MODE[p.m] || p.m) + (info.held ? ' · HELD' : '') + (p.r ? ' · runway ' + p.r : '') : scheduled(selected) ? 'On the timetable' : 'Gone';
     var mine = pinnedByMe(info);
-    $('#c-pin').textContent = mine ? '★ PINNED' : '☆ PIN';
+    var taken = pinnedByOther(info);
+    $('#c-pin').hidden = ai || !info.f;
+    $('#c-pin').disabled = mine || taken || otherCrew(info);
+    $('#c-pin').textContent = mine ? '★ YOURS' : taken ? 'TAKEN' : otherCrew(info) ? Game.CREWS[info.crew].toUpperCase() + "'S" : '☆ PIN';
     $('#c-pin').className = 'pin-btn' + (mine ? ' on' : '');
-    var others = (info.pins || []).filter(function (id) { return id !== myId; }).map(nameOf);
-    $('#c-pinned').textContent = others.length ? 'Also on it: ' + others.join(', ') : '';
+    $('#c-pinned').textContent = taken ? nameOf(info.pins[0]) + ' has this flight' : mine ? 'Yours until it parks. Park it and you swap with the pilot.' : '';
+    renderOrders(info, p);
 
     var dl = $('#c-grid');
     dl.textContent = '';
@@ -210,6 +228,57 @@ var Tower = (function () {
     if (info.from) row(dl, 'From', info.from);
     if (info.pax) row(dl, 'Passengers', String(info.pax));
     if (info.s || p) row(dl, 'Type', SIZE[info.s || p.s] + ((info.s || p.s) === 'heavy' && !state.airport.rules ? ' · needs the long runway' : ''));
+  }
+
+  // ---------- orders to AI flights ----------
+
+  // Which orders an AI flight can take right now, as buttons: [label, cmd, runway].
+  function orders(info, p) {
+    var mode = info.mode || (p && p.m);
+    var open = (state.airport.ends || []).map(function (e) { return e.name; }).filter(function (n) {
+      var rw = runwayOf(n);
+      return !rw || rw.status !== 'closed';
+    });
+    var t = scheduled(selected);
+    if (!info.f && t) { // on the timetable, not started: only its runway can change
+      return open.filter(function (n) { return n !== t.runway; }).map(function (n) { return ['Use ' + n, 'runway', n]; });
+    }
+    if (mode === 'final' || mode === 'around') {
+      var out = mode === 'final' ? [['GO AROUND', 'around', null]] : [];
+      return out.concat(open.filter(function (n) { return n !== (p && p.r); }).map(function (n) { return ['Land ' + n, 'runway', n]; }));
+    }
+    if (mode === 'taxi') {
+      var hold = info.held ? [['GO', 'go', null]] : [['HOLD', 'hold', null]];
+      if (info.kind !== 'departure') return hold;
+      return hold.concat(open.filter(function (n) { return n !== (p && p.r); }).map(function (n) { return ['Depart ' + n, 'runway', n]; }));
+    }
+    return [];
+  }
+
+  var ordersShown = '';
+  function renderOrders(info, p) {
+    var ai = (info.k || (p && p.k)) === 'ai' || (!info.f && scheduled(selected));
+    $('#c-ai').hidden = !ai;
+    if (!ai) return;
+    var list = orders(info, p);
+    var key = selected + '|' + list.map(function (o) { return o[0]; }).join();
+    if (key === ordersShown) return; // rebuilt only when the choices change, so taps land
+    ordersShown = key;
+    var box = $('#c-ai-btns');
+    box.textContent = '';
+    if (!list.length) box.appendChild(el('span', 'muted', 'No orders for it now'));
+    list.forEach(function (o) {
+      var b = el('button', 'ai-btn' + (o[1] === 'runway' ? '' : ' big'), o[0]);
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        $('#c-ai-msg').textContent = '';
+        var f = selected;
+        Game.act('ai', { key: Tower.key, flight: f, cmd: o[1], runway: o[2] }).then(function (out) {
+          $('#c-ai-msg').textContent = f + (out.held === true ? ' holding' : out.held === false ? ' moving again' : out.around ? ' going around' + (out.runway ? ' for ' + out.runway : '') : ' now on ' + out.runway);
+        }).catch(function (err) { $('#c-ai-msg').textContent = err.message; });
+      });
+      box.appendChild(b);
+    });
   }
 
   function runwayOf(end) {
@@ -323,7 +392,7 @@ var Tower = (function () {
     open(q);
   });
   $('#lookup').addEventListener('input', function () { $('#lookup-msg').textContent = ''; renderFlights(); });
-  $('#c-pin').addEventListener('click', function () { if (selected) togglePin(selected); });
+  $('#c-pin').addEventListener('click', function () { if (selected) pin(selected); });
   Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
     b.addEventListener('click', function () { show(b.getAttribute('data-tab')); });
   });

@@ -96,25 +96,22 @@ async function main() {
     }
     await until(() => tv.latest && tv.latest.players.length === 4 && tv.latest.players.every((p) => p.connected), 'four players connected');
     assert.ok(!JSON.stringify(tv.latest).includes(keys[0]), 'player keys are never broadcast');
-    assert.match(tv.latest.problem, /Waiting for 4 players to pick a team/);
-    assert.equal((await act('start')).ok, false, 'cannot start before teams are picked');
+    assert.match(tv.latest.problem, /Waiting for 4 players to pick a role/);
+    assert.equal((await act('start')).ok, false, 'cannot start before roles are picked');
 
-    // 3 pilots and 1 controller: 4 players need at least 2 controllers.
-    for (let i = 0; i < 3; i++) await act('team', { key: keys[i], team: 'pilot' });
-    await act('team', { key: keys[3], team: 'controller' });
-    await until(() => /Need 1 more controller/.test(tv.latest.problem || ''), 'controller shortage');
-    assert.equal((await act('team', { key: keys[0], team: 'captain' })).ok, false, 'unknown team is refused');
-
-    // All controllers: needs a pilot.
-    for (let i = 0; i < 4; i++) await act('team', { key: keys[i], team: 'controller' });
-    await until(() => tv.latest.problem === 'Need at least one pilot', 'pilot shortage');
+    // About 1 controller per 2-3 pilots: 4 players need 1 or 2 controllers.
+    for (let i = 0; i < 4; i++) await act('team', { key: keys[i], team: 'pilot' });
+    await until(() => /need 1 more controller/.test(tv.latest.problem || ''), 'controller shortage');
+    assert.equal((await act('team', { key: keys[0], team: 'captain' })).ok, false, 'unknown role is refused');
+    for (const i of [0, 2, 3]) await act('team', { key: keys[i], team: 'controller' });
+    await until(() => /too many controllers: 2 at most/.test(tv.latest.problem || ''), 'too many controllers');
 
     // 2 pilots, 2 controllers: ready.
     await act('team', { key: keys[0], team: 'pilot' });
     await act('team', { key: keys[1], team: 'pilot' });
     await until(() => tv.latest.problem === null, 'ready to start');
 
-    // A fifth player joining holds the start until they pick; 5 players still need only 2 controllers.
+    // A fifth player joining holds the start until they pick; 5 players can still have 2 controllers.
     await act('join', { key: keys[4], name: names[4] });
     await until(() => /Waiting for Eve/.test(tv.latest.problem || ''), 'Eve to pick');
     await act('team', { key: keys[4], team: 'pilot' });
@@ -126,7 +123,7 @@ async function main() {
 
     assert.ok((await act('start', { key: keys[0] })).ok, 'start');
     await until(() => tv.latest.phase === 'playing', 'session to start');
-    assert.equal((await act('team', { key: keys[0], team: 'controller' })).ok, false, 'teams are locked mid-session');
+    assert.equal((await act('team', { key: keys[0], team: 'controller' })).ok, false, 'roles are locked mid-session');
 
     // A latecomer can pick a team mid-session.
     const late = 'f'.repeat(32);
@@ -151,14 +148,13 @@ async function main() {
     await until(() => tv.latest.flights.some((f) => f.f === annPlane.f), 'flight details');
     const info = tv.latest.flights.find((f) => f.f === annPlane.f);
     assert.ok(info.gate && /^27[LR]$/.test(info.suggested) && info.land > 0 && info.atGate > info.land && info.fuelEnd > 0, 'flight card details');
-    // Two controllers can pin the same flight; pilots can't pin; unpinning keeps the other's pin.
-    assert.ok((await act('pin', { key: keys[2], flight: annPlane.f, on: true })).pinned);
-    assert.ok((await act('pin', { key: keys[3], flight: annPlane.f.toLowerCase(), on: true })).pinned, 'flight numbers are not case sensitive');
-    assert.match((await act('pin', { key: keys[0], flight: annPlane.f, on: true })).error, /Only controllers/);
-    assert.match((await act('pin', { key: keys[2], flight: 'Q00', on: true })).error, /No flight Q00/);
-    await until(() => tv.latest.flights.find((f) => f.f === annPlane.f).pins.length === 2, 'two pins');
-    await act('pin', { key: keys[2], flight: annPlane.f, on: false });
-    await until(() => tv.latest.flights.find((f) => f.f === annPlane.f).pins.join() === ids[3], 'Dan still pinned');
+    // One controller per flight, pins can't be undone, and pilots can't pin.
+    assert.ok((await act('pin', { key: keys[3], flight: annPlane.f.toLowerCase() })).pinned, 'flight numbers are not case sensitive');
+    assert.match((await act('pin', { key: keys[2], flight: annPlane.f })).error, /already pinned/);
+    assert.match((await act('pin', { key: keys[3], flight: annPlane.f, on: false })).error, /can't be undone/);
+    assert.match((await act('pin', { key: keys[0], flight: annPlane.f })).error, /Only controllers/);
+    assert.match((await act('pin', { key: keys[2], flight: 'Q00' })).error, /No flight Q00/);
+    await until(() => tv.latest.flights.find((f) => f.f === annPlane.f).pins.join() === ids[3], 'Dan pinned');
     assert.deepEqual(tv.latest.runways.map((r) => r.name + ' ' + r.status), ['09L/27R free', '09R/27L free'], 'runways start free');
     assert.ok(tv.latest.schedule.length >= 5 && tv.latest.schedule.every((t) => /^27[LR]$/.test(t.runway)), 'AI timetable uses the active runways');
 

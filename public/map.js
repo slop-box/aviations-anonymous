@@ -289,7 +289,7 @@ var AirportMap = (function () {
         var h100 = Math.round(p.a / 100);
         var alt = p.a <= 0 ? '' : ' ' + (h100 < 10 ? '00' : h100 < 100 ? '0' : '') + h100;
         var status = p.m === 'crashed' ? 'CRASH'
-          : p.k === 'ai' ? (p.m === 'final' ? 'AI ARR ' + p.r : p.m === 'takeoff' || p.m === 'climb' ? 'AI DEP ' + p.r : p.m === 'taxi' ? 'AI TAXI' : 'AI')
+          : p.k === 'ai' ? (p.m === 'final' ? 'AI ARR ' + p.r : p.m === 'around' ? 'AI GO-AROUND ' + p.r : p.m === 'takeoff' || p.m === 'climb' ? 'AI DEP ' + p.r : p.m === 'taxi' ? (p.hd ? 'AI HELD' : 'AI TAXI') : 'AI')
           : p.m === 'approach' ? 'RWY ' + p.r : p.m === 'rollout' ? 'LANDED' : p.m === 'taxi' && p.w === 'GRASS' ? 'ON GRASS' : p.m === 'taxi' && p.p ? 'TAXI ' + p.w : p.m === 'parked' ? 'PARKED' : p.m === 'taxi' ? 'TO GATE' : !p.p ? 'NO PILOT' : !p.g ? '' : 'GEAR DN';
         ctx.font = 'bold ' + (ui * 14) + 'px system-ui, sans-serif';
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -297,6 +297,11 @@ var AirportMap = (function () {
         var tw = Math.max(ctx.measureText(text).width, status ? ctx.measureText(status).width * 0.85 : 0);
         ctx.fillStyle = 'rgba(8,12,22,0.72)';
         ctx.fillRect(lx - ui * 3, ly - ui * 14, tw + ui * 6, status ? ui * 30 : ui * 18);
+        // Teams mode: a stripe in the plane's crew colour.
+        if (p.cr) {
+          ctx.fillStyle = p.cr === 'red' ? '#ff5d6c' : '#5da8ff';
+          ctx.fillRect(lx - ui * 7, ly - ui * 14, ui * 4, status ? ui * 30 : ui * 18);
+        }
         ctx.fillStyle = color;
         ctx.fillText(text, lx, ly);
         if (status) {

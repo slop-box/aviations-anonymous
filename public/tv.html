@@ -29,31 +29,31 @@
   </section>
   <section class="tv-game">
     <h1 class="title">Aviations Anonymous</h1>
-    <div class="teams">
-      <div class="team pilot">
-        <h2>Pilots</h2>
-        <ul id="list-pilot" class="players"></ul>
-      </div>
-      <div class="team controller">
-        <h2>Controllers</h2>
-        <ul id="list-controller" class="players"></ul>
-      </div>
-    </div>
-    <p id="undecided" class="muted"></p>
+    <div id="mode-pick" class="mode-pick" role="group" aria-label="Mode"></div>
+    <!-- Co-op: pilots and controllers. Teams and race: the red and blue crews. Filled in by tv.js. -->
+    <div id="teams" class="teams"></div>
+    <p id="undecided" class="muted undecided"></p>
     <p id="problem" class="problem"></p>
     <div id="airport-pick" class="airport-pick" role="group" aria-label="Airport"></div>
-    <div class="length-pick" role="group" aria-label="Session length">
-      <button class="len-btn" type="button" data-minutes="20">20 min</button>
-      <button class="len-btn" type="button" data-minutes="30">30 min</button>
+    <div class="tv-row">
+      <div class="length-pick" role="group" aria-label="Session length">
+        <button class="len-btn" type="button" data-minutes="20">20 min</button>
+        <button class="len-btn" type="button" data-minutes="30">30 min</button>
+      </div>
+      <button id="start" class="btn" type="button">Start</button>
     </div>
-    <button id="start" class="btn" type="button">Start</button>
-    <p class="muted hint">At least half the players must be controllers. TV remote: OK to start, Back twice to leave.</p>
+    <p class="muted hint">About 1 controller per 2–3 pilots. Park a pinned flight and pilot and controller swap. TV remote: OK to start, Back twice to leave.</p>
   </section>
 </main>
 
 <!-- Session: the whole airport from above -->
 <main id="playing" class="tv-session" hidden>
   <canvas id="map" class="map"></canvas>
+  <!-- Race mode: the blue crew's airport, on the right half -->
+  <canvas id="map2" class="map map2" hidden></canvas>
+  <p id="race-red" class="race-label red" hidden>RED CREW</p>
+  <p id="race-blue" class="race-label blue" hidden>BLUE CREW</p>
+  <div id="rwy-status2" class="rwy-status rwy-status2" hidden></div>
   <div class="tv-bar">
     <span id="airport-name" class="airport-name"></span>
     <span id="session-room" class="session-room"></span>
@@ -79,6 +79,7 @@
   <div class="over-head">
     <h1 class="title">Time's up!</h1>
     <p class="team-total">Team score <b id="team-total">0</b></p>
+    <p id="crew-result" class="crew-result" hidden></p>
   </div>
   <div class="over-cols">
     <section class="over-board">
