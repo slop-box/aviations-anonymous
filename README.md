@@ -28,9 +28,9 @@ There's nothing to install: the game has no dependencies. Run `npm test` before 
 
 ## On Slop Box
 
-The game is in the hub's `games.json`, `docker-compose.yml` and `proxy/Caddyfile` with the id `aviations-anonymous`, listening on port 3000. It saves nothing, so it has no data volume.
+The game is in the hub's `games.json`, `docker-compose.yml` and `proxy/Caddyfile` with the id `aviationsanonymous`, listening on port 3000. It saves nothing, so it has no data volume.
 
-- **Push to `main`:** the publish workflow tests the game and publishes `ghcr.io/slop-box/aviations-anonymous`. The server picks it up within a few minutes, but not while games are open at a party.
+- **Push to `main`:** the publish workflow tests the game and publishes `ghcr.io/slop-box/aviationsanonymous`. The server picks it up within a few minutes, but not while games are open at a party.
 - **Is my push live?** `/healthz` reports the commit it was built from (`{"ok":true,"version":"<commit>"}`), even while games are closed.
 - **Changing how it runs on the server** (a setting, saved data, a port, more memory) needs a pull request on `slop-box/slopboxhub`. Game code changes never do.
 
@@ -40,7 +40,7 @@ The full rules are in [GAME_CONTRACT.md](https://github.com/slop-box/slopboxhub/
 
 - **Server:** listens on `$PORT` (default 3000), serves phones at `/` and the TV at `/tv`, and answers `GET /healthz`.
 - **Rooms:** the TV opens a room with a 4-letter code, and one server runs several rooms at once. `GET /rooms` lists the open codes, `/?room=<code>` joins a room, and `/tv?new=1` opens a new one straight away. Every screen has a **Leave room** button back to the Slop Box page. On the TV it closes the room for everyone. A room also closes 10 minutes after its last TV goes away (`ROOM_GRACE_SEC` changes that).
-- **URLs:** the join QR code uses the address the TV opened (`location.origin`), so it shows `https://aviations-anonymous.<domain>/?room=<code>` behind Slop Box. Set `PUBLIC_URL` to override it.
+- **URLs:** the join QR code uses the address the TV opened (`location.origin`), so it shows `https://aviationsanonymous.<domain>/?room=<code>` behind Slop Box. Set `PUBLIC_URL` to override it.
 - **Live updates:** server-sent events (`/events`), with actions sent as `POST /action`. Phones reconnect on their own after locking.
 - **Docker:** non-root, the Watchtower label, and a healthcheck.
 - **TV browsers:** the browser code avoids newer JavaScript and CSS, so older TV browsers (e.g. LG webOS 6) work.
